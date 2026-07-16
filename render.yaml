@@ -1,0 +1,14 @@
+# Render blueprint for the Edmonton Sidewalk-Ice Risk dashboard.
+# The app is dashboard/server.py (Flask); it loads its data cache-first from
+# Knowledge/Dataset/derived/ (committed to the repo) at import, so no build
+# step beyond pip install is needed.
+services:
+  - type: web
+    name: edmonton-sidewalk-ice-risk
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --chdir dashboard server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 180
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.4

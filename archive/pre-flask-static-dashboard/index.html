@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edmonton Sidewalk-Ice Complaint Risk — Decision Support</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="data/boundaries.js"></script>
+<script src="data/snapshots.js"></script>
+<style>
+  :root{
+    --ink:#1f2430; --ink-2:#5a6472; --ink-3:#8a93a1;
+    --surface:#f5f6f8; --card:#ffffff; --line:#e3e6ea;
+    --accent:#2f5db3; --accent-soft:#e8eef9;
+    --warn-bg:#fdf3d7; --warn-border:#e5c35a; --warn-ink:#7a5d0e;
+    --stop-bg:#fbeaea; --stop-border:#d99;   --stop-ink:#8a2f2f;
+    --ok-bg:#e7f2ea; --ok-border:#9cc4a8; --ok-ink:#2f5e3d;
+  }
+  *{box-sizing:border-box; margin:0}
+  body{font:14.5px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       color:var(--ink); background:var(--surface); padding:20px 16px 50px}
+  .wrap{max-width:1080px; margin:0 auto}
+  header{display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;
+         justify-content:space-between; margin-bottom:14px}
+  h1{font-size:20px; font-weight:650; letter-spacing:-.2px}
+  header .sub{color:var(--ink-2); font-size:13px; margin-top:2px}
+  .controls{display:flex; gap:10px; align-items:center}
+  select{font:inherit; padding:6px 10px; border:1px solid var(--line);
+         border-radius:8px; background:var(--card); color:var(--ink)}
+  nav{display:flex; gap:8px; margin-bottom:14px}
+  .tab{border:1px solid var(--line); background:var(--card); color:var(--ink-2);
+       padding:7px 16px; border-radius:8px; font-size:13.5px; cursor:pointer}
+  .tab.active{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px;
+        padding:16px 18px; margin-bottom:12px}
+  .banner{display:flex; gap:10px; align-items:flex-start; border-radius:10px;
+          padding:10px 14px; margin-bottom:10px; font-size:13.5px; border:1px solid}
+  .banner strong{display:block; font-size:12px; text-transform:uppercase;
+                 letter-spacing:.5px; margin-bottom:1px}
+  .b-warn{background:var(--warn-bg); border-color:var(--warn-border); color:var(--warn-ink)}
+  .b-stop{background:var(--stop-bg); border-color:var(--stop-border); color:var(--stop-ink)}
+  .b-ok{background:var(--ok-bg); border-color:var(--ok-border); color:var(--ok-ink)}
+  .chips{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px}
+  .chip{background:var(--accent-soft); color:var(--accent); border-radius:20px;
+        padding:3px 12px; font-size:12px; font-weight:600}
+  .weather{border-left:4px solid var(--ink-3); padding:10px 14px; margin-bottom:12px}
+  .weather .mode{display:inline-block; background:var(--ink-2); color:#fff;
+        font-size:10.5px; font-weight:700; letter-spacing:.8px; border-radius:4px;
+        padding:2px 8px; margin-bottom:6px; text-transform:uppercase}
+  .weather p{color:var(--ink-2); font-size:12.5px}
+  .weather .figure{color:var(--ink); font-size:14px; font-weight:600; margin-top:4px}
+  /* map layout */
+  .maprow{display:flex; gap:12px; align-items:stretch}
+  #map{flex:1; min-height:540px; border-radius:10px; border:1px solid var(--line)}
+  #panel{width:290px; flex-shrink:0}
+  #panel .card{height:100%}
+  #panel h3{font-size:15px; margin-bottom:2px}
+  #panel .rk{color:var(--ink-3); font-size:12.5px; margin-bottom:10px}
+  #panel table{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums}
+  #panel td{padding:5px 2px; border-bottom:1px solid var(--line); font-size:13.5px}
+  #panel td:last-child{text-align:right; font-weight:600}
+  #panel .hint{color:var(--ink-3); font-size:12.5px; margin-top:10px}
+  .legend{background:var(--card); border:1px solid var(--line); border-radius:8px;
+          padding:8px 12px; font-size:12px; line-height:1.9; box-shadow:0 1px 4px rgba(0,0,0,.12)}
+  .legend .sw{display:inline-block; width:16px; height:11px; border-radius:2px;
+              margin-right:7px; vertical-align:-1px}
+  /* table view */
+  #rt{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums}
+  #rt th{font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--ink-3);
+     text-align:right; padding:6px 10px; border-bottom:1px solid var(--line);
+     cursor:pointer; position:sticky; top:0; background:var(--card)}
+  #rt th.l,#rt td.l{text-align:left}
+  #rt td{padding:6px 10px; border-bottom:1px solid var(--line); text-align:right; font-size:13.5px}
+  #rt tr.topten td{background:#f7f9fd}
+  .tscroll{max-height:560px; overflow-y:auto; border:1px solid var(--line); border-radius:8px}
+  /* methodology */
+  .m h2{font-size:16px; margin:18px 0 6px}
+  .m h2:first-child{margin-top:0}
+  .m p, .m li{color:var(--ink-2); font-size:13.5px; margin-bottom:6px}
+  .m li{margin-left:18px}
+  .m b{color:var(--ink)}
+  .m code{background:var(--surface); border:1px solid var(--line);
+          border-radius:4px; padding:0 4px; font-size:12.5px}
+  .foot{color:var(--ink-3); font-size:12px; margin-top:14px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Edmonton Sidewalk-Ice Complaint Risk</h1>
+      <div class="sub">Decision support for the Snow &amp; Ice Control operations lead — informs the crew plan, does not dispatch crews</div>
+    </div>
+    <div class="controls">
+      <label for="datesel" style="font-size:13px;color:var(--ink-2)">Target date</label>
+      <select id="datesel"></select>
+    </div>
+  </header>
+
+  <nav>
+    <button class="tab active" data-v="map">Map</button>
+    <button class="tab" data-v="table">Table</button>
+    <button class="tab" data-v="meth">Methodology</button>
+  </nav>
+
+  <!-- shared per-date banners (map + table views) -->
+  <div id="banners"></div>
+
+  <!-- MAP VIEW -->
+  <section id="v-map">
+    <div class="maprow">
+      <div id="map"></div>
+      <div id="panel"><div class="card" id="panelcard">
+        <h3>Select a neighbourhood</h3>
+        <div class="hint">Click a polygon to see its full score decomposition —
+        the same numbers as the Table view, always.</div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- TABLE VIEW -->
+  <section id="v-table" class="hidden">
+    <div class="card">
+      <div style="font-weight:650; margin-bottom:8px">Full ranking
+        <span style="color:var(--ink-3);font-weight:400;font-size:12.5px">
+        score = expected complaints per 48 h · click a column to sort · top-10 shaded</span></div>
+      <div class="tscroll"><table id="rt">
+        <thead><tr>
+          <th class="l" data-k="0">Rank</th><th class="l" data-k="1">Neighbourhood</th>
+          <th data-k="2">Score</th><th data-k="3">Recent</th>
+          <th data-k="4">Seasonal</th><th data-k="5">Density tilt</th>
+        </tr></thead><tbody></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- METHODOLOGY VIEW -->
+  <section id="v-meth" class="hidden">
+    <div class="card m" id="methbody"></div>
+  </section>
+
+  <!-- caveat footer (map + table) -->
+  <div class="card" id="caveats" style="font-size:13px; color:var(--ink-2)"></div>
+  <div class="foot">Static demo dashboard — data pre-generated 2026-07-09 by the
+    workspace pipelines (<code>pipelines/SCORING.md</code>); no live backend.
+    Historical dates use observed weather in place of the forecast (no forecast
+    archive exists) — stated on every render.</div>
+</div>
+
+<script>
+"use strict";
+const BREAKS = [0.25, 0.5, 1, 2, 4];                       // fixed across dates
+const RAMP = ["#fee5d9","#fcbba1","#fc9272","#fb6a4a","#de2d26","#a50f15"];
+const NODATA = "#dfe1e5";
+const fmtDate = s => new Date(s + "T12:00:00").toLocaleDateString("en-CA",
+                    {weekday:"short", year:"numeric", month:"short", day:"numeric"});
+
+const state = {date: "2026-02-05", view: "map", byName: {}, layer: null,
+               selected: null};
+
+/* ---------- date dropdown ---------- */
+const sel = document.getElementById("datesel");
+Object.values(DASH.snapshots).forEach(s => {
+  const o = document.createElement("option");
+  o.value = s.date;
+  o.textContent = s.status === "ok"
+    ? `${fmtDate(s.date)} — in-season`
+    : `${fmtDate(s.date)} — OUT OF SEASON (declined)`;
+  sel.appendChild(o);
+});
+sel.value = state.date;
+sel.onchange = () => { state.date = sel.value; render(); };
+
+/* ---------- nav ---------- */
+document.querySelectorAll("nav .tab").forEach(t => t.onclick = () => {
+  state.view = t.dataset.v; render();
+});
+
+/* ---------- map ---------- */
+const map = L.map("map", {scrollWheelZoom: true}).setView([53.53, -113.50], 10);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+  {attribution: "&copy; OpenStreetMap &copy; CARTO", maxZoom: 16}).addTo(map);
+
+const legend = L.control({position: "bottomright"});
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "legend");
+  let h = "<b>Score (expected complaints / 48 h)</b><br>";
+  const labels = ["&lt; 0.25","0.25 – 0.5","0.5 – 1","1 – 2","2 – 4","&ge; 4"];
+  RAMP.forEach((c,i)=>{ h += `<span class="sw" style="background:${c}"></span>${labels[i]}<br>`; });
+  h += `<span class="sw" style="background:${NODATA};border:1px dashed #999"></span>no complaint history — not zero risk`;
+  d.innerHTML = h; return d;
+};
+legend.addTo(map);
+
+function colorFor(name){
+  const e = state.byName[name];
+  if (!e) return NODATA;
+  let i = 0; while (i < BREAKS.length && e.score >= BREAKS[i]) i++;
+  return RAMP[i];
+}
+function styleFor(f){
+  const name = f.properties.name, e = state.byName[name];
+  return {fillColor: colorFor(name), fillOpacity: 0.72, weight: 1,
+          color: "#ffffff", dashArray: e ? null : "3"};
+}
+function showPanel(name){
+  const e = state.byName[name], c = document.getElementById("panelcard");
+  if (!e) {
+    c.innerHTML = `<h3>${name}</h3><div class="rk">No complaint history in the
+      baseline window</div><div class="hint">Rendered grey — <b>not</b> coloured
+      as zero risk. Absence of complaints may mean no problem or no reporters
+      (and rule-#6 excluded rows never enter any neighbourhood's numbers).</div>`;
+    return;
+  }
+  c.innerHTML = `<h3>${name}</h3>
+    <div class="rk">Rank ${e.rank} of ${Object.keys(state.byName).length}
+      · ${fmtDate(state.date)}</div>
+    <table>
+      <tr><td>Score (expected / 48 h)</td><td>${e.score.toFixed(2)}</td></tr>
+      <tr><td>Recent rate (prior 7 d)</td><td>${e.recent.toFixed(2)}</td></tr>
+      <tr><td>Seasonal rate (weather-weighted)</td><td>${e.seasonal.toFixed(2)}</td></tr>
+      <tr><td>Density tilt (0.9–1.1)</td><td>${e.tilt.toFixed(2)}</td></tr>
+    </table>
+    <div class="hint">score = (0.5 × recent + 0.5 × seasonal) × tilt — the frozen
+      procedure in <code>pipelines/SCORING.md</code>. Identical to the Table view.</div>`;
+}
+function buildLayer(){
+  if (state.layer) map.removeLayer(state.layer);
+  state.layer = L.geoJSON(BOUNDARIES, {
+    style: styleFor,
+    onEachFeature: (f, ly) => {
+      ly.bindTooltip(f.properties.name, {sticky: true});
+      ly.on("mouseover", () => ly.setStyle({weight: 2.5, color: "#1f2430"}));
+      ly.on("mouseout",  () => state.layer.resetStyle(ly));
+      ly.on("click",     () => showPanel(f.properties.name));
+    }
+  }).addTo(map);
+}
+
+/* ---------- banners ---------- */
+function bannerHTML(s){
+  if (s.status !== "ok") {
+    return `<div class="banner b-stop" role="alert"><span>&#9940;</span>
+      <div><strong>Declined — out of season</strong>${s.message.replace(/^DECLINED:\s*/, "")}</div></div>`;
+  }
+  const chips = `<div class="chips">
+    <span class="chip">Target: ${fmtDate(s.date)} + next 48 h</span>
+    <span class="chip">Day ${s.day_of_winter} of winter (Nov 1 – Apr 30)</span>
+    <span class="chip">Seasonal pool: ${s.pool_days} comparable days</span></div>`;
+  const gapText = s.gap_message.replace(/^REDUCED CONFIDENCE:\s*/, "");
+  const conf = s.reduced_confidence
+    ? `<div class="banner b-warn" role="alert"><span>&#9888;</span>
+       <div><strong>Reduced confidence</strong>${gapText}</div></div>`
+    : `<div class="banner b-ok"><span>&#10003;</span>
+       <div><strong>Baseline weather coverage OK</strong>${gapText}</div></div>`;
+  const w = s.weather;
+  const weather = `<div class="card weather">
+    <span class="mode">Historical render — observed weather substituted</span>
+    <p>No archive of past forecasts exists; observed weather stands in for the
+       forecast input (stated per the honesty rule). Live in-season renders show
+       the official Environment Canada forecast text verbatim instead.</p>
+    <div class="figure">Observed daily mean ${w.obs_mean_c > 0 ? "+" : ""}${w.obs_mean_c}&nbsp;&deg;C
+      · normal ${w.normal_c}&nbsp;&deg;C (${w.normal_years}&nbsp;yrs)
+      &rarr; <b>${w.dev_c > 0 ? "+" : ""}${w.dev_c}&nbsp;&deg;C vs normal</b></div></div>`;
+  return chips + conf + weather;
+}
+
+/* ---------- table ---------- */
+function buildTable(s){
+  const tb = document.querySelector("#rt tbody");
+  tb.innerHTML = "";
+  s.rankings.forEach(e => {
+    const tr = document.createElement("tr");
+    if (e.rank <= 10) tr.className = "topten";
+    tr.innerHTML = `<td class="l" style="color:var(--ink-3)">${e.rank}</td>
+      <td class="l">${e.name}</td><td style="font-weight:650">${e.score.toFixed(2)}</td>
+      <td>${e.recent.toFixed(2)}</td><td>${e.seasonal.toFixed(2)}</td><td>${e.tilt.toFixed(2)}</td>`;
+    tb.appendChild(tr);
+  });
+}
+document.querySelectorAll("#rt th").forEach(th => th.addEventListener("click", () => {
+  const k = +th.dataset.k, tb = document.querySelector("#rt tbody");
+  const rows = [...tb.rows];
+  const val = r => { const t = r.cells[k].textContent.trim();
+                     const n = parseFloat(t); return isNaN(n) ? t : n; };
+  const asc = th.dataset.asc !== "true";
+  rows.sort((a,b) => (val(a) > val(b) ? 1 : -1) * (asc ? 1 : -1));
+  th.dataset.asc = asc;
+  rows.forEach(r => tb.appendChild(r));
+}));
+
+/* ---------- caveats footer ---------- */
+function caveatsHTML(){
+  const ex = DASH.exclusions;
+  return `<b style="color:var(--ink)">Read it right.</b>
+  This ranks where <b>311 complaints</b> are likely to concentrate — <b>not verified
+  ice presence</b>; fewer complaints may mean less ice or fewer reporters.
+  Baseline: ${DASH.baseline_text}
+  Exclusions (rule #6): <b>${ex.excluded_total} of ${ex.total_rows.toLocaleString()}
+  rows (${ex.excluded_total_pct}%)</b> excluded from neighbourhood-level modelling —
+  ${ex.excluded_known_mismatch} (${ex.excluded_known_mismatch_pct}%) renamed/mismatched
+  (incl. Oliver &rarr; W&icirc;hkw&ecirc;nt&ocirc;win) + ${ex.excluded_no_neighbourhood}
+  (${ex.excluded_no_neighbourhood_pct}%) blank neighbourhood.
+  Density tilt uses 2019 rooflines (undercounts post-2019 growth, e.g. Chappelle) —
+  a built-up-ness proxy, never a shading claim.`;
+}
+
+/* ---------- methodology ---------- */
+function methodologyHTML(){
+  const ex = DASH.exclusions;
+  return `
+  <h2>What this is</h2>
+  <p>A daily ranking of Edmonton neighbourhoods by how likely they are to generate
+  <b>sidewalk snow/ice complaints (311 "Snow on Walk")</b> in the next 48 hours. It exists so the
+  Snow &amp; Ice Control operations lead can send crews where calls are <i>about</i> to
+  concentrate, instead of planning tomorrow off yesterday's counts. It informs the
+  lead's plan; it never dispatches crews.</p>
+  <h2>How the score works (downscaling, not forecasting)</h2>
+  <p>Edmonton already receives one official citywide Environment Canada forecast. This
+  tool <b>redistributes</b> that single forecast across neighbourhoods using two things:
+  each neighbourhood's own complaint history under similar past conditions, and a
+  built-density proxy. It does not invent a better forecast.</p>
+  <ul>
+    <li><b>Recent</b> — the neighbourhood's complaint rate over the prior 7 days
+      (complaints cluster around snow events).</li>
+    <li><b>Seasonal</b> — its historical rate on comparable winter days (±7 days of the
+      same point in winter), weighting more heavily the days whose temperature-vs-normal
+      matched the target's.</li>
+    <li><b>Density tilt</b> — a small (±10%) adjustment from rooftop-area density:
+      total 2019 roof area ÷ neighbourhood area.</li>
+  </ul>
+  <p>Score = (0.5 × recent + 0.5 × seasonal) × tilt. Every constant is frozen and
+  documented in <code>pipelines/SCORING.md</code>; identical inputs always give the
+  identical ranking, which is what makes the accuracy test below meaningful.</p>
+  <h2>The baseline, honestly stated</h2>
+  <p>${DASH.baseline_text} The 311 dataset is a rolling window that starts
+  2023-01-01 — no earlier complaint data exists anywhere upstream, so winter 2022-23 is
+  missing its first half and is never shown as a whole season.</p>
+  <h2>What's excluded, and why it's on every screen</h2>
+  <p><b>${ex.excluded_total} of ${ex.total_rows.toLocaleString()} complaint rows
+  (${ex.excluded_total_pct}%)</b> can't be assigned to a neighbourhood and are excluded
+  from all neighbourhood-level numbers — in two parts that are always shown together:
+  <b>${ex.excluded_known_mismatch} rows (${ex.excluded_known_mismatch_pct}%)</b> belong to four
+  renamed/mismatched neighbourhoods (Oliver — now W&icirc;hkw&ecirc;nt&ocirc;win — Chappelle Area,
+  Heritage Valley Town Centre, Lewis Farms Industrial), and
+  <b>${ex.excluded_no_neighbourhood} rows (${ex.excluded_no_neighbourhood_pct}%)</b> have no
+  neighbourhood recorded at all. They are excluded, not guessed into place. Any <i>new</i>
+  unrecognized neighbourhood name stops the pipeline for human review instead of being
+  silently excluded.</p>
+  <h2>Known limits (the must-never rules, in plain language)</h2>
+  <ul>
+    <li><b>No shading claims.</b> The building data has heights, but the tool never claims
+      to model shadows or sun exposure — building form is used only as a density proxy.</li>
+    <li><b>No "ice is getting worse" claims from volume alone.</b> Complaints roughly tripled
+      across the three winters; that could be worse conditions, city growth, or more people
+      using 311 — the data cannot tell these apart, so neither does the tool.</li>
+    <li><b>No precipitation-driven scoring (yet).</b> The integrated weather feed has no
+      snowfall column. A suitable daily dataset has been identified but not yet integrated;
+      until then the score conditions on temperature only. Forecast <i>text</i> ("Chance of
+      flurries") is displayed verbatim but never fed into the score.</li>
+    <li><b>Reduced-confidence flags are honest, not decorative.</b> Feb (partial), Mar and Dec
+      2025 have no usable weather data. Any ranking whose comparison window leans on those
+      gaps says so in an amber banner.</li>
+    <li><b>Neighbourhood grain only.</b> Complaints are located to neighbourhood, not address —
+      the tool never implies finer precision.</li>
+    <li><b>Out-of-season requests are declined</b>, not answered: 99.96% of complaints fall
+      Nov–Apr, so a July "ranking" would be noise presented as signal. Try the out-of-season
+      date in the dropdown to see the refusal.</li>
+  </ul>
+  <h2>Does it actually predict anything? The honest answer</h2>
+  <p>Backtested over Feb 1 – Apr 30, 2026 (89 days, scoring each day using only data
+  available before it), the scorer's daily top-10 overlapped the actual next-48h top-10
+  at <b>2.44/10 on average, vs 2.42/10</b> for a naive baseline that just ranks by last
+  week's complaint counts. That is a <b>marginal edge, not a decisive one</b> (66 of 89 days
+  tied exactly). The decision to ship the scorer anyway was made by a human and is recorded
+  in the project spec, for three reasons: the edge concentrates on busy days where crew
+  decisions actually matter (1.40 vs 1.31 on days with ≥20 complaints); two-thirds of the
+  backtest window was itself degraded by the 2025 weather gaps; and unlike the naive
+  baseline, every score decomposes into its inputs, so the lead can see <i>why</i> an area
+  ranks high. Backtests substitute observed weather for the forecast (no forecast archive
+  exists). If a cleaner-data backtest later shows the scorer losing, the decision says to
+  revisit it.</p>
+  <h2>Reading the map</h2>
+  <p>Colour = expected complaints per 48 h (fixed scale across dates, so dates are
+  comparable). <b>Grey means "no complaint history", not "safe"</b> — absence of complaints
+  may mean no problem or no reporters. Click any neighbourhood for its decomposition;
+  the Table tab shows the identical numbers.</p>`;
+}
+
+/* ---------- render ---------- */
+function render(){
+  const s = DASH.snapshots[state.date];
+  const ok = s.status === "ok";
+  document.querySelectorAll("nav .tab").forEach(t =>
+    t.classList.toggle("active", t.dataset.v === state.view));
+  document.getElementById("v-map").classList.toggle("hidden", state.view !== "map" || !ok);
+  document.getElementById("v-table").classList.toggle("hidden", state.view !== "table" || !ok);
+  document.getElementById("v-meth").classList.toggle("hidden", state.view !== "meth");
+  document.getElementById("banners").innerHTML =
+    (state.view === "meth") ? "" : bannerHTML(s);
+  document.getElementById("caveats").style.display =
+    (state.view === "meth" || !ok) ? "none" : "block";
+
+  if (ok) {
+    state.byName = {};
+    s.rankings.forEach(e => state.byName[e.name] = e);
+    buildLayer();
+    buildTable(s);
+    if (state.view === "map") setTimeout(() => map.invalidateSize(), 50);
+    const pc = document.getElementById("panelcard");
+    if (!state.selected) pc.innerHTML = `<h3>Select a neighbourhood</h3>
+      <div class="hint">Click a polygon to see its full score decomposition —
+      the same numbers as the Table view, always.</div>`;
+  }
+  document.getElementById("methbody").innerHTML = methodologyHTML();
+  document.getElementById("caveats").innerHTML = caveatsHTML();
+}
+render();
+</script>
+</body>
+</html>

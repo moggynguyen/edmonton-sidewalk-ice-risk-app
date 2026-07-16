@@ -1,0 +1,1558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edmonton Sidewalk-Ice Risk — prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  /* decorative theme: City of Edmonton brand blue #005087 + winter (icy blue /
+     white / silver). The green→yellow→red RAMP is used ONLY for data severity. */
+  :root{
+    --brand:#005087; --brand-dark:#063a5c; --brand-soft:#e7f0f7;
+    --ice:#eaf2f8; --card:#ffffff; --line:#d7e2ec;
+    --ink:#13293d; --ink-2:#48586a; --ink-3:#7d90a2;
+    --accent:#005087; --accent-soft:#e7f0f7;
+    --sidebar:#063a5c; --sidebar-ink:#bcd3e4; --sidebar-active:#4a90c2;
+    --warn-bg:#fdf3d7; --warn-border:#e5c35a; --warn-ink:#7a5d0e;
+    --stop-bg:#fbeaea; --stop-border:#d99; --stop-ink:#8a2f2f;
+    --ok-bg:#e7f2ea; --ok-border:#9cc4a8; --ok-ink:#2f5e3d;
+    --slate-bg:#eef2f6; --slate-border:#c4d2de; --slate-ink:#42596e;
+  }
+  *{box-sizing:border-box; margin:0}
+  body{font:14.5px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       color:var(--ink); background:var(--ice); display:flex; flex-direction:column; min-height:100vh}
+  /* full-width top banner (spans sidebar + content) */
+  #banner{display:flex; align-items:center; gap:22px; background:var(--card);
+          border-bottom:3px solid var(--brand); padding:12px 24px; flex-wrap:wrap}
+  #banner img{height:36px; display:block}
+  #banner .titles{flex:1; min-width:200px; border-left:1px solid var(--line); padding-left:20px}
+  #banner .titles .h{font-size:16.5px; font-weight:700; color:var(--brand-dark); line-height:1.2}
+  #banner .titles .d{font-size:11.5px; color:var(--ink-3); margin-top:2px}
+  #banner .upd{display:flex; align-items:center; gap:12px}
+  #banner .ts{font-size:12px; color:var(--ink-2); text-align:right} #banner .ts b{color:var(--ink)}
+  .rbtn{background:var(--accent); color:#fff; border:0; border-radius:8px;
+        padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap}
+  .rbtn:disabled{opacity:.6; cursor:default}
+  #rstatus{font-size:11.5px; color:var(--ink-2)}
+  /* shell = sidebar + content below the banner */
+  #shell{display:flex; flex:1; min-height:0}
+  /* sticky sidebar: nav + filters stay visible regardless of scroll position.
+     top:0 pins it to the viewport once the banner scrolls past; its own
+     overflow lets a long filter list scroll within the rail. */
+  #side{width:236px; flex-shrink:0; background:var(--sidebar); color:var(--sidebar-ink);
+        display:flex; flex-direction:column; padding:16px 0;
+        position:sticky; top:0; align-self:flex-start; height:100vh; overflow-y:auto}
+  #side .navlabel{font-size:10.5px; letter-spacing:.8px; text-transform:uppercase;
+                  color:#6f93ad; padding:0 18px 8px}
+  /* sidebar filter groups (H3): Period/Neighbourhood/Date/Tier live here */
+  #sideFilters{border-top:1px solid #12496e; margin-top:12px; padding-top:8px}
+  .sfgroup{padding:9px 18px}
+  .sflabel{display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:700;
+           color:#e4eef6; margin-bottom:3px}
+  .sflabel::before{content:""; width:4px; height:14px; border-radius:2px;
+           background:var(--sidebar-active); display:inline-block}
+  .sfdesc{font-size:10.5px; color:#8fb0c8; margin:0 0 6px 11px; line-height:1.35}
+  .sfgroup .fsel{min-width:0; width:100%}
+  .sfgroup .fdate{width:100%; margin-bottom:5px}
+  .sfgroup .fdate:last-child{margin-bottom:0}
+  .sfclear{background:#5c768c; width:100%; margin-top:8px}
+  #histCustom{margin-top:7px}
+  #histCustom .rbtn{width:100%}
+  nav{display:flex; flex-direction:column}
+  nav button{background:none; border:0; color:var(--sidebar-ink); text-align:left;
+             padding:11px 18px; font-size:14px; cursor:pointer; border-left:3px solid transparent}
+  nav button:hover{background:#0a4a70}
+  nav button.active{background:#0a4a70; border-left-color:var(--sidebar-active); color:#fff; font-weight:600}
+  nav .num{color:#6f93ad; font-weight:700; margin-right:8px}
+  #side .foot{margin-top:auto; padding:14px 18px 4px; font-size:10.5px; color:#7fa0b8;
+              border-top:1px solid #12496e}
+  #main{flex:1; display:flex; flex-direction:column; min-width:0}
+  #content{padding:22px; max-width:1120px; width:100%}
+  .page{display:none} .page.active{display:block}
+  h1{font-size:20px; font-weight:650; margin-bottom:4px; color:var(--ink)}
+  .instr{color:var(--ink-2); font-size:13.5px; margin-bottom:16px; max-width:820px}
+  .gran{display:inline-block; background:var(--brand-soft); color:var(--brand);
+        font-size:11px; font-weight:700; letter-spacing:.8px; text-transform:uppercase;
+        padding:3px 10px; border-radius:12px; margin:6px 0 10px}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px;
+        padding:16px 18px; margin-bottom:16px}
+  .card h2{font-size:15.5px; margin-bottom:3px; color:var(--ink)}
+  .cap{color:var(--ink-2); font-size:12.5px; margin-top:8px; font-style:italic}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .m h2{font-size:16px; margin:16px 0 5px; color:var(--ink)} .m h2:first-child{margin-top:0}
+  .m p,.m li{color:var(--ink-2); font-size:13.5px; margin-bottom:6px}
+  .m li{margin-left:18px} .m b{color:var(--ink)}
+  .gloss{display:grid; grid-template-columns:180px 1fr; gap:6px 14px; margin-top:6px}
+  .gloss dt{font-weight:600; color:var(--ink); font-size:13px}
+  .gloss dd{color:var(--ink-2); font-size:13px}
+  /* icon-based "how to interact" rows */
+  .howrows{display:flex; flex-direction:column; gap:12px; margin-top:8px}
+  .howrow{display:flex; gap:14px; align-items:flex-start; background:var(--card);
+          border:1px solid var(--line); border-radius:10px; padding:12px 14px}
+  .howicon{position:relative; flex-shrink:0; width:44px; height:44px; border-radius:10px;
+           background:var(--brand-soft); display:flex; align-items:center; justify-content:center}
+  .howicon svg{width:24px; height:24px; stroke:var(--brand); fill:none; stroke-width:1.8;
+               stroke-linecap:round; stroke-linejoin:round}
+  .howicon .chk{position:absolute; right:-5px; bottom:-5px; width:17px; height:17px;
+                border-radius:50%; background:var(--brand); color:#fff; font-size:10px;
+                display:flex; align-items:center; justify-content:center; border:2px solid var(--card)}
+  .howrow .txt .hh2{font-weight:700; font-size:13.5px; color:var(--ink)}
+  .howrow .txt .pp{font-size:13px; color:var(--ink-2); margin-top:2px}
+  .cardgrid{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px}
+  @media(max-width:760px){.cardgrid{grid-template-columns:1fr}}
+  /* unified filter panel (Period + Neighbourhood) */
+  .filterpanel{background:linear-gradient(180deg,#f2f8fc,var(--brand-soft));
+    border:1px solid #bcd3e8; border-radius:12px; padding:14px 18px; margin-bottom:16px;
+    display:grid; grid-template-columns:1fr 1fr; gap:12px 28px;
+    box-shadow:0 1px 3px rgba(6,58,92,.06)}
+  @media(max-width:760px){.filterpanel{grid-template-columns:1fr}}
+  .filteritem{display:flex; flex-direction:column; gap:5px; min-width:0}
+  .filteritem .flabel{font-size:14px; font-weight:700; color:var(--brand-dark);
+    letter-spacing:.2px; display:flex; align-items:center; gap:7px}
+  .filteritem .flabel::before{content:""; width:4px; height:15px; border-radius:2px;
+    background:var(--brand); display:inline-block}
+  .filteritem .fdesc{font-size:11.5px; color:var(--ink-3); margin:-1px 0 3px 11px}
+  .filteritem .frow{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+  select.fsel{appearance:none; -webkit-appearance:none;
+    background:var(--card) url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="%23005087" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>') no-repeat right 11px center;
+    border:1px solid #b3cbe0; border-radius:8px; padding:8px 32px 8px 12px;
+    font:inherit; font-size:13px; color:var(--ink); cursor:pointer; min-width:200px;
+    transition:border-color .12s, box-shadow .12s}
+  select.fsel:hover{border-color:var(--brand)}
+  select.fsel:focus{outline:none; border-color:var(--brand); box-shadow:0 0 0 3px rgba(0,80,135,.16)}
+  input.fdate{border:1px solid #b3cbe0; border-radius:8px; padding:7px 10px; font:inherit;
+    font-size:13px; color:var(--ink); background:var(--card)}
+  input.fdate:focus{outline:none; border-color:var(--brand); box-shadow:0 0 0 3px rgba(0,80,135,.16)}
+  .fnote{font-size:11.5px; color:var(--ink-2); margin-top:3px; font-style:italic}
+  .seclabel{font-size:12.5px; font-weight:700; color:var(--brand-dark);
+            text-transform:uppercase; letter-spacing:.5px; margin:18px 0 2px}
+  .seclabel:first-child{margin-top:0}
+  /* predict-horizon timeline */
+  .timeline{display:flex; align-items:flex-start; gap:6px; flex-wrap:wrap; margin:12px 0 4px}
+  .tnode{display:flex; flex-direction:column; align-items:center; gap:5px; text-align:center;
+         flex:1; min-width:92px}
+  .tnode .tdot{width:36px; height:36px; border-radius:50%; display:flex; align-items:center;
+               justify-content:center; font-size:17px; font-weight:700; color:#fff}
+  .tnode.ok .tdot{background:var(--brand)} .tnode.no .tdot{background:var(--slate-ink)}
+  .tnode b{font-size:13px; color:var(--ink)}
+  .tnode .ts{font-size:11.5px; color:var(--ink-3)}
+  .tarrow{color:var(--ink-3); font-size:20px; align-self:center; padding-top:4px}
+  .banner-msg{display:flex; gap:10px; align-items:flex-start; border-radius:10px;
+          padding:10px 14px; margin-bottom:14px; font-size:13px; border:1px solid}
+  .banner-msg strong{display:block; font-size:11.5px; text-transform:uppercase; letter-spacing:.5px}
+  .b-warn{background:var(--warn-bg); border-color:var(--warn-border); color:var(--warn-ink)}
+  .b-stop{background:var(--stop-bg); border-color:var(--stop-border); color:var(--stop-ink)}
+  .b-ok{background:var(--ok-bg); border-color:var(--ok-border); color:var(--ok-ink)}
+  .insight{background:var(--brand-soft); border-left:4px solid var(--brand); border-radius:8px;
+           padding:12px 16px; margin-bottom:16px; font-size:13.5px; color:var(--ink)}
+  .insight b{color:var(--brand-dark)}
+  .kpis{display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px}
+  .kpi{background:var(--card); border:1px solid var(--line); border-radius:10px;
+       padding:12px 16px; flex:1; min-width:150px; border-top:3px solid var(--brand)}
+  .kpi .v{font-size:25px; font-weight:700; line-height:1.05; color:var(--ink)}
+  .kpi .v.sm{font-size:17px}
+  .kpi .l{color:var(--ink-3); font-size:12px; margin-top:5px}
+  .kpi.callout{background:var(--brand-soft)}
+  .ctrls{display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:14px}
+  label.cl{font-size:12.5px; color:var(--ink-2)}
+  select,input[type=text],input[type=date]{font:inherit; font-size:13px; padding:6px 10px;
+       border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink)}
+  .qp{background:var(--brand-soft); color:var(--brand); border:1px solid #c4dcef;
+      border-radius:16px; padding:4px 11px; font-size:12px; cursor:pointer}
+  .qp:hover{background:#d6e6f4}
+  /* collapsible blocks */
+  details.blk{background:var(--card); border:1px solid var(--line); border-radius:10px;
+              margin-bottom:12px; padding:0 16px}
+  details.blk>summary{cursor:pointer; padding:13px 0; font-weight:600; font-size:14px;
+                      list-style:none; color:var(--ink); display:flex; align-items:center; gap:8px}
+  details.blk>summary::-webkit-details-marker{display:none}
+  details.blk>summary::before{content:"▸"; color:var(--brand); font-size:12px}
+  details.blk[open]>summary::before{content:"▾"}
+  details.blk .body{padding-bottom:14px}
+  .tiercount{margin-left:auto; font-size:12.5px; font-weight:600; color:#fff;
+             border-radius:12px; padding:2px 10px}
+  .maprow{display:flex; gap:14px; align-items:stretch}
+  .mapwrap{flex:1; min-width:0}
+  .lmap{height:520px; border-radius:10px; border:1px solid var(--line)}
+  .maplegend{display:flex; gap:14px; flex-wrap:wrap; align-items:center;
+             font-size:12px; color:var(--ink-2); margin:10px 2px 0}
+  .maplegend .sw{display:inline-block; width:15px; height:11px; border-radius:2px;
+                 margin-right:6px; vertical-align:-1px}
+  #panel{width:300px; flex-shrink:0}
+  #panel .card{height:100%}
+  #panel h3{font-size:15px; margin-bottom:2px}
+  #panel .rk{color:var(--ink-3); font-size:12.5px; margin-bottom:10px}
+  .driver{border-top:1px solid var(--line); padding:9px 0}
+  .driver .dl{font-weight:600; font-size:13px} .driver .dv{float:right; font-weight:700; color:var(--brand)}
+  .driver .dx{color:var(--ink-2); font-size:12px; margin-top:2px}
+  .bandtag{display:inline-block; color:#fff; font-weight:700; font-size:11px;
+           padding:1px 7px; border-radius:10px; vertical-align:1px}
+  /* actionable takeaway below the prediction map */
+  .readright{display:flex; gap:12px; align-items:flex-start; background:var(--brand-soft);
+    border:1px solid #bcd3e8; border-left:4px solid var(--brand); border-radius:10px;
+    padding:12px 16px; margin:14px 0 16px; font-size:13px; color:var(--ink)}
+  .readright .ri-ic{font-size:20px; line-height:1.2; flex-shrink:0}
+  .readright b{color:var(--brand-dark)}
+  /* HERO "Today's insight" — the boldest box on the Prediction page ("start
+     here"): brand-blue gradient, white text, unique to this one element. */
+  .hero-insight{background:linear-gradient(135deg,#005087,#0a6aa8); color:#fff;
+    border-radius:12px; padding:15px 20px; margin-bottom:18px; font-size:14.5px;
+    line-height:1.5; box-shadow:0 3px 12px rgba(0,80,135,.24)}
+  .hero-insight b{color:#fff}
+  /* small muted "this is optional background" note (track record) */
+  .optnote{font-size:12.5px; color:var(--ink-2); background:var(--slate-bg);
+    border:1px dashed var(--slate-border); border-radius:8px; padding:9px 12px;
+    margin-bottom:10px}
+  /* 1–5 quintile level dots (recent / seasonal sub-components) */
+  .lvl{display:inline-flex; gap:3px; vertical-align:middle; margin-left:7px}
+  .lvl i{width:8px; height:8px; border-radius:50%; background:#d3dde6}
+  .lvl i.on{background:var(--brand)}
+  .lvltxt{font-size:11px; color:var(--ink-3); margin-left:6px; font-weight:600; vertical-align:middle}
+  /* plain-language verdict tag (muted, not the green-yellow-red data ramp) */
+  .verdict{display:inline-block; font-size:11px; font-weight:700; padding:2px 10px;
+    border-radius:11px; letter-spacing:.2px}
+  .verdict.v-hi{background:#fdeceb; color:#a3271c; border:1px solid #f0b7b0}
+  .verdict.v-mid{background:#fdf3e2; color:#8a5a12; border:1px solid #eccf9a}
+  .verdict.v-lo{background:#eef2f6; color:#42596e; border:1px solid #c4d2de}
+  /* expandable ranking-row detail */
+  tr.rrow{cursor:pointer} tr.rrow:hover{background:#f2f8fc}
+  td.rexp{color:var(--brand); font-weight:700; width:16px; text-align:center}
+  tr.rdet>td{background:#f7fbfd; padding:0}
+  .rdetbox{padding:11px 14px; font-size:12.5px; color:var(--ink-2)}
+  .rdetbox .rdcmp{color:var(--ink); font-weight:600}
+  /* mini 3-bar comparison inside an expanded row (shape, not repeated numbers).
+     No fixed container height: the column content (value + 50px track + 2-line
+     label) is taller than a squeezed box would be, and a fixed height + flex-end
+     used to push the value text UP over the verdict tag above. Sizing to content
+     keeps every element in its own space. */
+  .minibars{display:flex; gap:10px; align-items:flex-end; margin:2px 0 8px; padding:0 2px}
+  .mbcol{display:flex; flex-direction:column; align-items:center; gap:3px; width:56px}
+  .mbtrack{width:100%; height:50px; display:flex; align-items:flex-end; justify-content:center}
+  .mbfill{width:22px; border-radius:4px 4px 0 0; min-height:2px}
+  .mbfill.rec{background:#005087} .mbfill.sea{background:#3a7ca5} .mbfill.tilt{background:#9aa7b4}
+  .mbv{font-size:11.5px; font-weight:700; color:var(--ink)}
+  .mbk{font-size:10px; color:var(--ink-3); text-align:center; line-height:1.2}
+  /* clarifying note wherever the 1–5 levels appear */
+  .lvlnote{font-size:11px; color:var(--ink-3); font-style:italic; line-height:1.4; margin:6px 0 2px}
+  /* distribution chart: a Chart.js canvas with maintainAspectRatio:false MUST
+     sit in a height-constrained, position:relative box or it grows unbounded
+     (this was the >1000px-tall bug). Fixed 220px keeps all 6 horizontal bars
+     visible without scrolling — same small scale as the other charts here. */
+  .distwrap{position:relative; height:220px; margin-top:4px}
+  /* distribution-chart interaction state line */
+  .distnote{font-size:12.5px; color:var(--ink); margin-top:8px; line-height:1.5; min-height:1px}
+  .distnote b{color:var(--brand-dark)}
+  .distnote .distclear{color:var(--brand); cursor:pointer; text-decoration:underline; margin-left:6px; font-weight:600}
+  .distnote .swatch{display:inline-block; width:11px; height:11px; border-radius:2px; vertical-align:-1px; margin-right:4px}
+  /* Prediction top strip: 2×3 KPI grid (left) + top-5 box (right) */
+  .predtop{display:flex; gap:16px; align-items:stretch; margin-bottom:16px}
+  .predtop .kpis{flex:1; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:0}
+  .predtop .kpi{min-width:0; flex:none}
+  /* distinct treatment: important supporting content — accented, but clearly
+     quieter than the gradient hero insight card */
+  .top5box{width:290px; flex-shrink:0; border:1px solid var(--brand);
+           border-left:5px solid var(--brand);
+           background:linear-gradient(180deg,#f2f8fc,var(--brand-soft));
+           box-shadow:0 2px 8px rgba(0,80,135,.10)}
+  .top5box h2{font-size:14px; margin-bottom:2px; color:var(--brand-dark)}
+  .top5box .cap{margin-top:2px; margin-bottom:8px}
+  .t5row{display:flex; justify-content:space-between; gap:10px; align-items:baseline;
+         padding:7px 0; border-top:1px solid var(--line); font-size:13px}
+  .t5row:first-of-type{border-top:0}
+  .t5n{font-weight:600; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .t5meta{color:var(--ink-2); white-space:nowrap; flex-shrink:0; font-size:12px}
+  .t5meta b{color:var(--brand-dark)}
+  @media(max-width:820px){.predtop{flex-direction:column} .top5box{width:auto}}
+  /* three-column ranking (one column per risk tier, each independently scrolls) */
+  .tiercols{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
+  @media(max-width:820px){.tiercols{grid-template-columns:1fr}}
+  .tiercol{border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--card)}
+  .tch{display:flex; justify-content:space-between; align-items:center; padding:7px 11px;
+       color:#fff; font-weight:700; font-size:12.5px}
+  .tiercol .tscroll{max-height:300px}
+  .tiercol td.l{max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  table.rt{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums}
+  table.rt th{font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--ink-3);
+     text-align:right; padding:6px 10px; border-bottom:1px solid var(--line); background:var(--card)}
+  table.rt th.l,table.rt td.l{text-align:left}
+  table.rt td{padding:6px 10px; border-bottom:1px solid var(--line); text-align:right; font-size:13px}
+  .tscroll{max-height:320px; overflow-y:auto}
+  /* fixed-height scroll frame for bar charts that list every neighbourhood
+     (busiest, handling-time) so all rows are reachable, not just the top 15 */
+  .chartscroll{max-height:300px; overflow-y:auto; margin-top:4px}
+  .chartinner{position:relative; min-height:170px}
+  .dot{display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:0}
+  .heat{display:grid; grid-template-columns:38px repeat(24, 1fr); gap:2px; margin-top:6px}
+  .heat .hc{height:20px; border-radius:2px; font-size:0; cursor:pointer}
+  .heat .lbl{font-size:11px; color:var(--ink-3); display:flex; align-items:center}
+  .heat .hh{font-size:9.5px; color:var(--ink-3); text-align:center}
+  .dim{opacity:.16}
+  .msgbox{background:var(--slate-bg); border:1px dashed var(--slate-border); border-radius:8px;
+          padding:22px; text-align:center; color:var(--ink-2); font-size:13px}
+  #chatlog{border:1px solid var(--line); border-radius:10px; background:var(--card);
+           padding:16px; height:420px; overflow-y:auto; display:flex; flex-direction:column; gap:10px}
+  .bub{max-width:78%; padding:10px 14px; border-radius:12px; font-size:13.5px; line-height:1.5}
+  .bub.user{align-self:flex-end; background:var(--brand); color:#fff; border-bottom-right-radius:3px}
+  .bub.answer{align-self:flex-start; background:var(--brand-soft); color:var(--ink); border-bottom-left-radius:3px}
+  .bub.refused{align-self:flex-start; background:var(--warn-bg); border:1px solid var(--warn-border);
+               color:var(--warn-ink); border-bottom-left-radius:3px}
+  .bub.offtopic,.bub.clarify{align-self:flex-start; background:var(--slate-bg);
+               border:1px solid var(--slate-border); color:var(--slate-ink); border-bottom-left-radius:3px}
+  .bub .tag{display:block; font-size:10px; font-weight:700; letter-spacing:.6px;
+            text-transform:uppercase; opacity:.7; margin-bottom:3px}
+  .chatin{display:flex; gap:10px; margin-top:12px} .chatin input{flex:1}
+  .examples{margin-top:6px; display:flex; gap:8px; flex-wrap:wrap}
+  .exlabel{font-size:12.5px; font-weight:700; color:var(--ink-2); margin:16px 0 2px}
+  .exlabel.muted{color:var(--ink-3); font-weight:600; margin-top:18px}
+  /* refusal-demo chips: muted/slate, visibly NOT a normal suggestion to try */
+  .qp.refuse{background:var(--slate-bg); color:var(--slate-ink); border-color:var(--slate-border); font-style:italic}
+  .qp.refuse::before{content:"⃠ "; font-style:normal}
+  .qp.refuse:hover{background:#e2e9f0}
+  .toast{position:fixed; bottom:18px; right:18px; background:var(--stop-bg);
+         border:1px solid var(--stop-border); color:var(--stop-ink);
+         padding:12px 16px; border-radius:8px; font-size:13px; max-width:340px;
+         box-shadow:0 4px 16px rgba(0,0,0,.15); display:none}
+</style>
+</head>
+<body>
+<!-- FULL-WIDTH TOP BANNER -->
+<header id="banner">
+  <img src="/edmonton_logo.svg" alt="City of Edmonton">
+  <div class="titles">
+    <div class="h">Sidewalk-Ice Complaint Risk</div>
+    <div class="d">A student prototype, not an official City of Edmonton tool.</div>
+  </div>
+  <div class="upd">
+    <span class="ts" id="tsline">Loading…</span>
+    <button class="rbtn" id="refreshBtn">↻ Refresh data</button>
+    <span id="rstatus"></span>
+  </div>
+</header>
+
+<div id="shell">
+  <aside id="side">
+    <div class="navlabel">Navigation</div>
+    <nav>
+      <button data-p="howto" class="active"><span class="num">1</span>How to Use</button>
+      <button data-p="hist"><span class="num">2</span>Historical Patterns</button>
+      <button data-p="pred"><span class="num">3</span>Prediction</button>
+      <button data-p="chat"><span class="num">4</span>Ask a Question</button>
+    </nav>
+
+    <!-- FILTERS (sticky with the nav; groups show per active page) -->
+    <div id="sideFilters">
+      <div class="navlabel" id="filtersLabel">Filters</div>
+
+      <!-- shared Neighbourhood — Historical + Prediction -->
+      <div class="sfgroup" data-pages="hist pred">
+        <label class="sflabel">Neighbourhood</label>
+        <div class="sfdesc">Focus one area — shared across Historical &amp; Prediction (or click a bar / map area)</div>
+        <select id="sharedNbhd" class="fsel"></select>
+        <button class="rbtn sfclear" id="clearNbhd" style="display:none">✕ Clear selection</button>
+      </div>
+
+      <!-- Period — Historical only -->
+      <div class="sfgroup" data-pages="hist">
+        <label class="sflabel">Period</label>
+        <div class="sfdesc">Applies to every chart on Historical Patterns</div>
+        <select id="histPeriod" class="fsel">
+          <option value="all">All 3 winters</option>
+          <option value="2023-24">2023–24 winter</option>
+          <option value="2024-25">2024–25 winter</option>
+          <option value="2025-26">2025–26 winter</option>
+          <option value="custom">Custom range…</option>
+        </select>
+        <div id="histCustom" style="display:none">
+          <input type="date" id="histFrom" class="fdate">
+          <input type="date" id="histTo" class="fdate">
+          <button class="rbtn" id="histApply">Apply range</button>
+        </div>
+      </div>
+
+      <!-- Date — Prediction only -->
+      <div class="sfgroup" data-pages="pred">
+        <label class="sflabel">Date</label>
+        <div class="sfdesc">Any winter day (Nov 1 – Apr 30); starred examples are in the page</div>
+        <input type="date" id="dateInput" class="fdate">
+      </div>
+
+      <!-- Tier — Prediction only -->
+      <div class="sfgroup" data-pages="pred">
+        <label class="sflabel">Show on map</label>
+        <div class="sfdesc">Filter which risk tiers appear</div>
+        <select id="tierSel" class="fsel">
+          <option value="all">All neighbourhoods</option>
+          <option value="high">High risk only</option>
+          <option value="medium">Medium and up</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="foot">Edmonton Winter Sidewalk-Ice Risk · student prototype</div>
+  </aside>
+
+  <div id="main"><div id="content">
+
+    <!-- PAGE 1: HOW TO USE -->
+    <section class="page active" id="p-howto">
+      <h1>How to use this tool</h1>
+      <div class="instr">A quick tour — what this tool does, how to read it, and what
+        it can't tell you. Scan the cards below.</div>
+
+      <div class="seclabel">What this tool does</div>
+      <div class="howrows">
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h14M4 18h7"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Ranks the next 48 hours of complaint risk</div>
+            <div class="pp">Orders Edmonton neighbourhoods by how likely they are to generate
+              sidewalk snow/ice (311 "Snow on Walk") complaints in the next 48 hours.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Informs the plan — you decide</div>
+            <div class="pp">It guides where crew attention goes; it never dispatches crews. The
+              call stays with the person using it.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Open it fresh each morning</div>
+            <div class="pp">Always a rolling "next 48 hours, starting now" — built on the latest
+              data, so you're never acting on yesterday's estimate.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M12 3v9"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">What a "risk score" means</div>
+            <div class="pp">One combined estimate of expected complaints over the next 48 hours
+              (higher = more) — not split day by day.</div></div>
+        </div>
+      </div>
+
+      <div class="seclabel">How far ahead can this predict?</div>
+      <div class="card">
+        <div class="timeline">
+          <div class="tnode ok"><span class="tdot">✓</span><b>The week before</b><span class="ts">real complaint data exists</span></div>
+          <span class="tarrow">→</span>
+          <div class="tnode ok"><span class="tdot">✓</span><b>Tomorrow</b><span class="ts">reliably predictable</span></div>
+          <span class="tarrow">→</span>
+          <div class="tnode no"><span class="tdot">✕</span><b>Months out</b><span class="ts">that week hasn't happened yet</span></div>
+        </div>
+        <div class="cap">A prediction needs the real week of complaints <b>just before</b> the
+          target date. Tomorrow has it; a far-future date doesn't — so only near-term
+          (about a day ahead) is reliable.</div>
+      </div>
+
+      <div class="seclabel">How to interact with the app</div>
+      <div class="howrows">
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Filter from the sidebar — it stays put as you scroll</div>
+            <div class="pp">Period, date, risk-tier and neighbourhood filters live in the sticky
+              left sidebar. The neighbourhood you pick is <b>shared across pages</b> — chosen on
+              Historical Patterns, still in focus on Prediction, and vice versa.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7"/><rect x="12" y="6" width="3" height="11"/><rect x="17" y="13" width="3" height="4"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Click a chart to filter everything else (Historical)</div>
+            <div class="pp">Click a bar in “Busiest neighbourhoods”, a map area, a dot in the
+              density scatter, or a handling-time bar to focus that neighbourhood everywhere;
+              click a “volume by winter” bar to change the period, or a heatmap cell / hour bar to
+              set the hour focus (both hour charts move together). Clicking again clears it.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Click a map neighbourhood (Prediction)</div>
+            <div class="pp">Its breakdown opens in the side panel — the risk score placed on the
+              map’s own colour bands, a plain-language verdict (“Prioritize today” / “Worth a
+              look” / “Low priority today”), and a 1–5 level for each driver vs other areas that day.</div></div>
+        </div>
+        <div class="howrow">
+          <div class="howicon">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 10l4 4 4-4"/></svg><span class="chk">✓</span>
+          </div>
+          <div class="txt"><div class="hh2">Click a ranking row to expand it (Prediction)</div>
+            <div class="pp">The ranking shows three side-by-side columns — High / Medium / Low —
+              each scrolling on its own, with just neighbourhood + score. Click any row to open a
+              small bar breakdown (past-week vs typical vs built-up-ness) with its verdict tag.</div></div>
+        </div>
+      </div>
+
+      <div class="seclabel">Good to know (honest limits)</div>
+      <div class="cardgrid">
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+          <div class="txt"><div class="hh2">Complaints, not confirmed ice</div>
+            <div class="pp">Fewer complaints can mean less ice — or just fewer people reporting.</div></div></div>
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19"/></svg></div>
+          <div class="txt"><div class="hh2">Winter only (Nov–Apr)</div>
+            <div class="pp">Off-season it declines — unless recent activity spikes, which raises an alert.</div></div></div>
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
+          <div class="txt"><div class="hh2">Short history</div>
+            <div class="pp">Built on three winters (2023 on) — read it as a nudge, not a guarantee.</div></div></div>
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M8 4v16"/></svg></div>
+          <div class="txt"><div class="hh2">2025 weather gaps</div>
+            <div class="pp">Some 2025 records are missing; affected dates are flagged lower confidence.</div></div></div>
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><path d="M9 10h6"/></svg></div>
+          <div class="txt"><div class="hh2">Neighbourhood grain</div>
+            <div class="pp">~3% of complaints can't be matched to an area and are left out, not guessed.</div></div></div>
+        <div class="howrow"><div class="howicon">
+          <svg viewBox="0 0 24 24"><path d="M3 21V9l9-6 9 6v12z"/><path d="M9 21v-6h6v6"/></svg></div>
+          <div class="txt"><div class="hh2">2019 building data</div>
+            <div class="pp">Density is from 2019, so fast-growing new areas (e.g. Chappelle) are undercounted.</div></div></div>
+      </div>
+
+      <details class="blk"><summary>Glossary &amp; data sources</summary>
+        <div class="body">
+          <dl class="gloss">
+            <dt>Risk score</dt><dd>Estimated snow-on-walk complaints in the next 48 hours (higher = more).</dd>
+            <dt>High / Medium / Low</dt><dd>Risk tiers: High ≈ 2+ expected complaints, Medium ≈ 0.5–2, Low ≈ under 0.5.</dd>
+            <dt>Past-week activity</dt><dd>How busy an area has been with complaints over the last 7 days.</dd>
+            <dt>Typical for this time</dt><dd>How the area usually behaves around this date in past winters, under similar weather.</dd>
+            <dt>Built-up-ness</dt><dd>Whether an area is more or less densely built than average.</dd>
+            <dt>Lower confidence</dt><dd>The date leans on a period where 2025 weather records are missing.</dd>
+            <dt>No history (grey)</dt><dd>A neighbourhood with no matched complaint on record — shown grey, not "safe".</dd>
+          </dl>
+          <p style="color:var(--ink-2); font-size:13px; margin-top:10px">
+            Live sources (311 complaints, Edmonton INTL A weather) refresh via the
+            <b>Refresh data</b> button; the banner shows the last-updated time in Mountain
+            Time. Rooflines (2019) and neighbourhood boundaries are static. It does not make
+            its own weather forecast — it spreads the city's existing forecast across
+            neighbourhoods using local history. Logo: official City of Edmonton wordmark
+            (Wikimedia Commons), non-commercial student use.</p>
+        </div></details>
+    </section>
+
+    <!-- PAGE 2: HISTORICAL PATTERNS -->
+    <section class="page" id="p-hist">
+      <h1>Historical patterns</h1>
+      <div class="instr">Explore what actually happened in past winters, broad to fine —
+        <b>month → week → day → hour</b>. Everything here is real recorded history, not a forecast.
+        Set the <b>Period</b> and <b>Neighbourhood</b> filters in the sidebar — they drive every chart here.</div>
+      <div class="fnote" id="histPeriodNote" style="margin:-6px 0 14px"></div>
+      <div class="fnote exclnote" style="margin:-6px 0 14px"></div>
+      <div class="kpis" id="histKpis"></div>
+
+      <div class="card">
+        <h2 id="histMapTitle">Where complaints concentrate</h2>
+        <div class="mapwrap"><div id="histMap" class="lmap"></div>
+          <div class="maplegend" id="histLegend"></div></div>
+        <div class="cap" id="histMapCap"></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h2 id="topTitle">Busiest neighbourhoods</h2>
+          <div class="chartscroll"><div class="chartinner" id="topInner"><canvas id="topChart"></canvas></div></div>
+          <div class="cap" id="topCap"></div></div>
+        <div class="card"><h2>Does built-up-ness explain complaints?</h2>
+          <canvas id="densChart" height="210"></canvas><div class="cap" id="densCap"></div></div>
+      </div>
+
+      <div class="card"><h2 id="resTitle">How long complaints take to close</h2>
+        <div class="chartscroll" id="resScroll"><div class="chartinner" id="resInner"><canvas id="resChart"></canvas></div></div>
+        <div class="msgbox" id="resMsg" style="display:none"></div>
+        <div class="cap" id="resCap"></div></div>
+
+      <span class="gran">Month</span>
+      <div class="card"><h2 id="monthTitle">Season shape — complaints by month</h2>
+        <canvas id="monthChart" height="150"></canvas>
+        <div class="msgbox" id="monthMsg" style="display:none"></div><div class="cap" id="monthCap"></div></div>
+
+      <span class="gran">Week</span>
+      <div class="grid2">
+        <div class="card"><h2 id="dowTitle">Complaints by day of week</h2>
+          <canvas id="dowChart" height="200"></canvas>
+          <div class="msgbox" id="dowMsg" style="display:none"></div><div class="cap" id="dowCap"></div></div>
+        <div class="card"><h2 id="seasonTitle">Volume by winter (year over year)</h2>
+          <canvas id="seasonChart" height="200"></canvas>
+          <div class="msgbox" id="seasonMsg" style="display:none"></div><div class="cap" id="seasonCap"></div></div>
+      </div>
+
+      <span class="gran">Day</span>
+      <div class="card"><h2 id="trendTitle">One neighbourhood, day by day</h2>
+        <canvas id="trendChart" height="150"></canvas><div class="cap" id="trendCap"></div></div>
+
+      <span class="gran">Hour</span>
+      <div class="card"><h2 id="heatTitle">When complaints are typically filed (day of week × hour)</h2>
+        <div class="ctrls"><label class="cl">Hour focus:</label>
+          <select id="sharedHour" class="fsel" style="min-width:auto">
+            <option value="all">All hours</option><option value="0,5">Overnight (12am–5am)</option>
+            <option value="6,11">Morning (6am–11am)</option><option value="12,17">Afternoon (12pm–5pm)</option>
+            <option value="18,23">Evening (6pm–11pm)</option>
+          </select></div>
+        <div class="banner-msg b-warn" id="heatWarn" style="display:none"></div>
+        <div id="heat" class="heat"></div><div class="cap" id="heatCap"></div></div>
+      <div class="card"><h2 id="hourlyTitle">What hour of day are complaints filed?</h2>
+        <canvas id="hourlyChart" height="150"></canvas>
+        <div class="msgbox" id="hourlyMsg" style="display:none"></div><div class="cap" id="hourlyCap"></div></div>
+    </section>
+
+    <!-- PAGE 3: PREDICTION -->
+    <section class="page" id="p-pred">
+      <h1>Prediction</h1>
+      <div class="instr">The daily decision view. Set the <b>Date</b> (and optional risk-tier
+        filter) in the sidebar, read the map (red = more complaints expected), and click a
+        neighbourhood to see why it ranks where it does. The tool suggests; you decide.
+        Summer dates are declined on purpose.</div>
+      <div class="ctrls">
+        <label class="cl">Jump to an example date:</label>
+        <span id="quickPicks"></span>
+      </div>
+      <div class="fnote" id="quickPicksNote" style="margin:-2px 0 10px; max-width:820px"></div>
+      <div class="fnote exclnote" style="margin:-2px 0 10px; max-width:820px"></div>
+
+      <div id="predBody">
+        <div class="hero-insight" id="predInsight"></div>
+        <div class="predtop">
+          <div class="kpis" id="kpis"></div>
+          <div class="top5box card" id="top5box"></div>
+        </div>
+        <div class="card" id="distCard">
+          <h2>How today's predicted complaints are spread across neighbourhoods</h2>
+          <div class="distwrap"><canvas id="distChart"></canvas></div>
+          <div class="distnote" id="distNote"></div>
+          <div class="cap" id="distCap"></div></div>
+        <div id="predBanner"></div>
+        <div class="maprow">
+          <div class="mapwrap"><div id="predMap" class="lmap"></div>
+            <div class="maplegend" id="predLegend"></div></div>
+          <div id="panel"><div class="card" id="panelCard">
+            <h3>Click a neighbourhood</h3>
+            <div class="rk">The map is the main view. Click any area to see its
+              plain-language breakdown here.</div></div></div>
+        </div>
+        <div class="readright">
+          <div class="ri-ic">🧭</div>
+          <div><b>Read it right — how to use this map.</b> Use it to decide
+            <b>where to send crews first</b>: the red areas are where the most
+            snow-on-walk complaints are likely over the next 48 hours, so that's
+            where getting ahead of the calls does the most good. It is <b>not</b>
+            confirmation that ice already exists there — a high score means
+            complaints are likely, and a grey area means no one has reported (not
+            that it's clear). The call stays yours; this points the attention.</div>
+        </div>
+
+        <details class="blk"><summary>How is this calculated?</summary>
+          <div class="body" style="color:var(--ink-2); font-size:13px">
+            Each score blends three things, all shown when you click a neighbourhood:
+            <b>past-week activity</b> (recent complaints), <b>typical behaviour for this
+            time of year under similar weather</b> (its own history), and a small
+            <b>built-up-ness</b> nudge. It is the city's one forecast spread across
+            neighbourhoods by local history — not a separate weather forecast, and never
+            conditioned on snowfall amounts.</div></details>
+
+        <div class="card"><h2>Full ranking (grouped by risk)</h2>
+          <div id="tierGroups"></div>
+          <div class="cap">Score = estimated snow-on-walk complaints in the next 48 hours.
+            Grey areas on the map have no complaint history and are not ranked.</div></div>
+
+        <details class="blk" id="trackBlk"><summary>Model track record — how well did it do?</summary>
+          <div class="body">
+            <div class="optnote">You don't need this section to make today's decision — the
+              ranking above already reflects it. It's here if you ever want to see how
+              well-tested the tool actually is.</div>
+            <div id="trackSummary" style="margin-bottom:8px"></div>
+            <canvas id="btChart" height="150"></canvas>
+            <div class="cap" id="btCap"></div></div></details>
+      </div>
+      <div id="predDeclined" style="display:none"></div>
+    </section>
+
+    <!-- PAGE 4: ASK A QUESTION -->
+    <section class="page" id="p-chat">
+      <h1>Ask a question</h1>
+      <div class="instr">Ask about Edmonton sidewalk snow/ice complaints in plain language.
+        Answers come straight from the data — the tool computes real numbers and clearly
+        refuses (amber) anything the data can't honestly support, rather than guess.</div>
+      <div class="kpis">
+        <div class="kpi"><div class="v" id="totalKpi">0</div>
+          <div class="l">questions asked — all-time, from the persistent usage log</div></div>
+        <div class="kpi"><div class="v" id="declinedKpi">0</div>
+          <div class="l">refused or redirected — all-time; the tool won't guess</div></div>
+      </div>
+      <div id="chatlog"></div>
+      <div class="chatin">
+        <input type="text" id="chatInput" placeholder="e.g. Which area has the most risk tomorrow?">
+        <button class="rbtn" id="chatSend">Send</button>
+      </div>
+      <div class="exlabel">Try these — the tool answers each with real numbers:</div>
+      <div class="examples" id="chatExamples"></div>
+      <div class="exlabel muted">See what this tool won't guess at — it refuses these on purpose, and explains why:</div>
+      <div class="examples" id="chatRefuseExamples"></div>
+      <div class="cap">This prototype has no free-form language model wired in — every
+        answer is a real computation or a fixed, rule-based response.</div>
+    </section>
+
+  </div></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const RAMP=["#1a9850","#66bd63","#d9ef8b","#fee08b","#fc8d59","#d73027"]; // DATA severity only
+const NODATA="#d4d8dd";
+const TIER_COLOR={high:"#d73027", medium:"#fc8d59", low:"#66bd63"};
+const S={boundaries:null, meta:null, history:null, scenario:null, backtest:null,
+         histMap:null, predMap:null, histLayer:null, predLayer:null,
+         byName:{}, tier:"all", selectedNbhd:null, hourFocus:"all",
+         distBand:null,   // which distribution band is click-highlighted on the map
+         histRange:{start:null,end:null}, charts:{}};
+const $=id=>document.getElementById(id);
+const api=(u,o)=>fetch(u,o).then(r=>r.ok?r.json():r.json().then(j=>Promise.reject(j)));
+const hourLabel=h=>h===0?"12am":h<12?h+"am":h===12?"12pm":(h-12)+"pm";
+function kill(k){ if(S.charts[k]){ S.charts[k].destroy(); S.charts[k]=null; } }
+
+/* ---------- nav (with shared neighbourhood selection) ---------- */
+const activePage=()=>document.querySelector("nav button.active")?.dataset.p;
+/* show only the sidebar filter groups that apply to the active page (the rail
+   itself — nav + filters — is always visible/sticky). */
+function showPageFilters(p){ let any=false;
+  document.querySelectorAll(".sfgroup").forEach(g=>{
+    const on=g.dataset.pages.split(" ").includes(p);
+    g.style.display=on?"block":"none"; if(on) any=true; });
+  if($("filtersLabel")) $("filtersLabel").style.display=any?"block":"none"; }
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  const p=b.dataset.p; $("p-"+p).classList.add("active");
+  showPageFilters(p);
+  if(p==="hist"){ if(S.histMap) setTimeout(()=>S.histMap.invalidateSize(),60);
+    if(S.selectedNbhd && $("sharedNbhd")){ $("sharedNbhd").value=S.selectedNbhd;
+      $("clearNbhd").style.display="inline-block"; highlightHist(S.selectedNbhd); refreshNbhdCharts(); } }
+  if(p==="pred"){ if(S.predMap) setTimeout(()=>S.predMap.invalidateSize(),60);
+    if(S.selectedNbhd && S.scenario && S.scenario.status==="ok") showPanel(S.selectedNbhd); }
+});
+
+/* ---------- header ---------- */
+function renderMeta(m){ $("tsline").innerHTML=`Last updated: <b>${m.last_updated}</b>`; }
+/* picker max = freshest date with a full real trailing week = last data date + 1,
+   recomputed live from meta (never hardcoded); re-applied after every refresh. */
+function applyDateBounds(){ const di=$("dateInput"), r=S.meta.data_range;
+  di.min=r.min; di.max=r.max_predict||r.max; }
+$("refreshBtn").onclick=async()=>{
+  const btn=$("refreshBtn"); btn.disabled=true; btn.textContent="↻ Refreshing…";
+  $("rstatus").textContent="fetching live data (~30s)…";
+  try{
+    const res=await fetch("/api/refresh",{method:"POST"}); const j=await res.json();
+    if(!j.ok) throw j;
+    S.meta=await api("/api/meta"); renderMeta(S.meta.sources); applyDateBounds();
+    S.history=await api("/api/history"); renderHistory();
+    if(S.scenario) await loadScenario(S.scenario.date);
+    $("rstatus").textContent="updated ✓"; setTimeout(()=>$("rstatus").textContent="",6000);
+  }catch(e){ showToast("Refresh failed — showing last good data. "+
+    ((e&&e.report&&e.report.errors&&e.report.errors[0])||"Check your connection."));
+    $("rstatus").textContent="refresh failed — data unchanged";
+  }finally{ btn.disabled=false; btn.textContent="↻ Refresh data"; }
+};
+function showToast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block";
+  setTimeout(()=>t.style.display="none",7000); }
+
+/* ---------- colour (DATA severity) ---------- */
+const SCORE_BAND_LABELS=["< 0.25","0.25–0.5","0.5–1","1–2","2–4","≥ 4"];
+function scoreColor(v,breaks){ if(v==null) return NODATA;
+  let i=0; while(i<breaks.length && v>=breaks[i]) i++; return RAMP[i]; }
+/* which of the map legend's OWN bands a score sits in — reuses the exact
+   labels/colours shown on the legend so the panel and legend are visibly one
+   scale. Tier word (High/Medium/Low) matches the ranking grouping. */
+function scoreBand(v){ const breaks=S.meta.score_breaks; let i=0;
+  while(i<breaks.length && v>=breaks[i]) i++;
+  const tier=v>=2?"High":v>=0.5?"Medium":"Low";
+  return {label:SCORE_BAND_LABELS[i], color:RAMP[i], tier}; }
+function countColor(v,max){ if(!v) return NODATA;
+  const b=[max*0.04,max*0.10,max*0.22,max*0.42,max*0.68];
+  let i=0; while(i<b.length && v>=b[i]) i++; return RAMP[i]; }
+
+/* =======================================================  HISTORY  */
+function renderHistory(){
+  const h=S.history;
+  // shared neighbourhood selector: full list (from boundaries) so a selection
+  // persists across period changes even if that area had 0 complaints in-range.
+  const allNames=S.boundaries.features.map(f=>f.properties.name).sort();
+  $("sharedNbhd").innerHTML=`<option value="">(citywide — no single neighbourhood)</option>`+
+    allNames.map(n=>`<option value="${n}">${n}</option>`).join("");
+  $("sharedNbhd").value=S.selectedNbhd||"";
+  $("sharedHour").value=S.hourFocus||"all";
+  if($("clearNbhd")) $("clearNbhd").style.display=S.selectedNbhd?"inline-block":"none";
+  renderHistKpis();
+  drawHistMap(); drawTop(); drawDens(); drawResolution(); drawMonth(); drawDow(); drawSeason();
+  drawTrend(); drawHeat(S.hourFocus||"all"); drawHourly(S.selectedNbhd||"");
+}
+/* redraw only the neighbourhood-aware visuals (no server refetch — the
+   per-neighbourhood series already rode in with the period payload). Used both
+   when a neighbourhood is picked and when returning to this page with a
+   selection carried over from Prediction. */
+function refreshNbhdCharts(){ drawTop(); drawDens(); drawResolution(); drawMonth(); drawDow();
+  drawSeason(); drawHeat(S.hourFocus||"all"); drawTrend(); drawHourly(S.selectedNbhd||""); }
+function renderHistKpis(){ const h=S.history, all=h.period_label==="All 3 winters";
+  $("histKpis").innerHTML=
+    kpi(h.period_total.toLocaleString(), all?"complaints logged (all 3 winters)":"complaints logged in "+h.period_label)+
+    kpi(h.top15.names[0]||"—","busiest neighbourhood (this period)",true)+
+    kpi(hourLabel(h.busiest_hour),"busiest hour of day citywide")+
+    kpi(h.busiest_dow,"busiest day of week citywide")+
+    kpi(h.resolution.median_all!=null?h.resolution.median_all+" days":"—",
+        "typical time to close a complaint (median)")+
+    kpi(h.weather_coverage_pct+"%","of these days have usable weather data (rest are 2025 gaps)");
+}
+function drawHistMap(){
+  const h=S.history, max=h.nbhd_max;
+  if(!S.histMap){ S.histMap=L.map("histMap").setView([53.53,-113.50],10);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+      {attribution:"© OpenStreetMap © CARTO",maxZoom:16}).addTo(S.histMap); }
+  const per=(h.period_label==="All 3 winters")?"3 winters":h.period_label;
+  if(S.histLayer) S.histMap.removeLayer(S.histLayer);
+  S.histLayer=L.geoJSON(S.boundaries,{
+    style:f=>{const t=h.nbhd_totals[f.properties.name];
+      return {fillColor:countColor(t,max),fillOpacity:.72,weight:1,color:"#fff",dashArray:t?null:"3"};},
+    onEachFeature:(f,ly)=>{const t=h.nbhd_totals[f.properties.name]||0;
+      ly.bindTooltip(`${f.properties.name}: ${t} complaints (${per})`,{sticky:true});
+      // click = set the shared Neighbourhood filter (stronger than hover);
+      // clicking the already-selected area again clears it.
+      ly.on("click",()=>selectNbhd(f.properties.name===S.selectedNbhd?"":f.properties.name));}
+  }).addTo(S.histMap);
+  const b=[max*0.04,max*0.10,max*0.22,max*0.42,max*0.68].map(x=>Math.round(x));
+  const labels=[`< ${b[0]}`,`${b[0]}–${b[1]}`,`${b[1]}–${b[2]}`,`${b[2]}–${b[3]}`,`${b[3]}–${b[4]}`,`≥ ${b[4]}`];
+  $("histLegend").innerHTML=`<b style='color:var(--ink)'>Total complaints (${per}):</b>`+
+    RAMP.map((c,i)=>`<span><span class="sw" style="background:${c}"></span>${labels[i]}</span>`).join("")+
+    `<span><span class="sw" style="background:${NODATA};border:1px dashed #999"></span>no history</span>`;
+  const top=h.top15.names[0];
+  $("histMapCap").textContent = top
+    ? `Complaints cluster in older, densely-populated core neighbourhoods — ${top} alone logged `+
+      `${h.top15.counts[0]} ${per==="3 winters"?"over the three winters":"in "+per}, well above the citywide typical.`
+    : `No complaints in the selected period.`;
+}
+function highlightHist(name){ if(!S.histLayer) return; let found=null;
+  S.histLayer.eachLayer(ly=>{ const it=name && ly.feature.properties.name===name;
+    ly.setStyle(it?{weight:3,color:"#13293d"}:{weight:1,color:"#fff"}); if(it) found=ly; });
+  if(found){ S.histMap.fitBounds(found.getBounds(),{maxZoom:13}); found.openTooltip(); }
+  else if(!name && S.histMap){ S.histMap.setView([53.53,-113.50],10); } }
+/* one shared control point: sets the neighbourhood for the map + trend +
+   hourly chart at once (and carries across pages via S.selectedNbhd). */
+function selectNbhd(name){ S.selectedNbhd=name||null;
+  if($("sharedNbhd")) $("sharedNbhd").value=name||"";
+  if($("clearNbhd")) $("clearNbhd").style.display=name?"inline-block":"none";
+  highlightHist(S.selectedNbhd);
+  // only redraw the Historical charts when that page is showing; otherwise the
+  // nav handler refreshes them on return (avoids a heavy redraw off-page).
+  if(activePage()!=="pred") refreshNbhdCharts();
+  // reflect the shared selection on Prediction too (panel + map highlight), so
+  // the sidebar dropdown and both pages never disagree.
+  if(S.scenario && S.scenario.status==="ok"){
+    if(name && S.byName[name]) showPanel(name); else if(!name) resetPanel();
+    if(S.predLayer) S.predLayer.setStyle(styleP);
+    if(S.charts.dist) drawDist(S.scenario); } }   // mark the selected area's band
+$("sharedNbhd").onchange=e=>selectNbhd(e.target.value);
+$("clearNbhd").onclick=()=>selectNbhd("");
+/* Hour focus is a LOCAL filter (not shared across pages), driven equivalently
+   by the dropdown OR by clicking a heatmap cell — both route through
+   setHourFocus so the dropdown always reflects the current focus. */
+function hourBucket(hr){ return hr<6?"0,5":hr<12?"6,11":hr<18?"12,17":"18,23"; }
+/* Hour focus is ONE shared state driving BOTH hour-section charts: the
+   weekday×hour heatmap and the hour-of-day bar. Setting it from either chart
+   (or the dropdown) re-renders both, so they can never show a different hour. */
+function setHourFocus(v){ S.hourFocus=v; $("sharedHour").value=v;
+  drawHeat(v); drawHourly(S.selectedNbhd||""); }
+$("sharedHour").onchange=e=>setHourFocus(e.target.value);
+// delegated: a cell click focuses its hour's bucket (click again → all hours)
+$("heat").addEventListener("click",e=>{ const cell=e.target.closest(".hc");
+  if(!cell||cell.dataset.hr==null) return; const b=hourBucket(+cell.dataset.hr);
+  setHourFocus(S.hourFocus===b?"all":b); });
+
+function drawTop(){ const h=S.history; kill("top");
+  const per=(h.period_label==="All 3 winters")?"all 3 winters":h.period_label;
+  $("topTitle").textContent=`Busiest neighbourhoods (${per})`;
+  // EVERY neighbourhood with complaints in this period (not just top 15) — the
+  // card is a fixed-height scroll frame, so the tall bar list scrolls inside it.
+  // highlight the shared-filter selection (Power BI style); clicking a bar picks
+  // one for the OTHER charts to focus on.
+  const entries=Object.entries(h.nbhd_totals).sort((a,b)=>b[1]-a[1]);
+  const names=entries.map(e=>e[0]), counts=entries.map(e=>e[1]);
+  const colors=names.map(n=>n===S.selectedNbhd?"#d98a2b":"#005087");
+  $("topInner").style.height=Math.max(180,names.length*16)+"px";
+  S.charts.top=new Chart($("topChart"),{type:"bar",
+    data:{labels:names,datasets:[{data:counts,backgroundColor:colors,borderRadius:3}]},
+    options:{indexAxis:"y",maintainAspectRatio:false,responsive:true,
+      plugins:{legend:{display:false}},
+      scales:{x:{beginAtZero:true},y:{ticks:{autoSkip:false,font:{size:10}}}},
+      onClick:(evt,els)=>{ if(els.length){ const n=names[els[0].index];
+        selectNbhd(n===S.selectedNbhd?"":n); } }}});   // click same bar = clear
+  $("topChart").style.cursor="pointer";
+  $("topCap").textContent=`A small set of neighbourhoods drives most volume. Scroll to reach `+
+    `every one of the ${names.length} with complaints in this period; the top few dominate. `+
+    `Click a bar to focus every other chart on that neighbourhood (click it again to clear).`; }
+function drawDens(){ const h=S.history, fit=h.density_fit, pts=h.density_scatter; kill("dens");
+  // deliberately understated trend line: thin, dashed, muted grey — it should
+  // look as unconvincing as r=0.2 actually is, not like a confident fit.
+  const line=(fit && fit.xmax>fit.xmin)?[
+    {x:fit.xmin,y:fit.slope*fit.xmin+fit.intercept},
+    {x:fit.xmax,y:fit.slope*fit.xmax+fit.intercept}]:[];
+  // highlight the shared-filter selection's dot (amber, larger, bordered) —
+  // same emphasis the busiest-neighbourhoods bar uses; all dots stay plotted.
+  const sel=S.selectedNbhd;
+  const ptColor=pts.map(p=>p.name===sel?"#d98a2b":"rgba(0,80,135,.45)");
+  const ptRadius=pts.map(p=>p.name===sel?7:3);
+  const ptBorder=pts.map(p=>p.name===sel?"#7a4a10":"rgba(0,0,0,0)");
+  S.charts.dens=new Chart($("densChart"),{
+    data:{datasets:[
+      {type:"scatter", label:"Neighbourhoods",
+       data:pts.map(p=>({x:p.density,y:p.total,name:p.name})),
+       backgroundColor:ptColor, pointRadius:ptRadius, pointHoverRadius:8,
+       pointBorderColor:ptBorder, pointBorderWidth:2},
+      {type:"line", label:`Linear trend (r = ${h.density_r} — weak)`,
+       data:line, borderColor:"#9aa7b4", borderWidth:1.5, borderDash:[5,4],
+       pointRadius:0, fill:false}]},
+    options:{plugins:{legend:{display:true, position:"top", labels:{boxWidth:16,font:{size:11}}},
+      tooltip:{callbacks:{label:it=>it.raw.name?`${it.raw.name}: density ${it.raw.x}, ${it.raw.y} complaints`:""}}},
+      // click a dot → set the shared Neighbourhood filter (toggle to clear);
+      // ignore clicks on the trend-line dataset.
+      onClick:(evt,els)=>{ const hit=els.find(e=>e.datasetIndex===0);
+        if(hit){ const n=pts[hit.index].name; selectNbhd(n===sel?"":n); } },
+      scales:{x:{title:{display:true,text:"built-up-ness (rooftop-area density)"}},
+              y:{beginAtZero:true,title:{display:true,text:"complaints (this period)"}}}}});
+  $("densChart").style.cursor="pointer";
+  $("densCap").textContent=`Denser areas log only slightly more complaints — built-up-ness `+
+    `explains little on its own, so density is just a small tie-breaker in the score; a `+
+    `neighbourhood's own complaint history matters far more. `+
+    `Click a dot to focus every other chart on that neighbourhood — the selected dot turns amber; the scatter always shows all areas for comparison.`; }
+/* ---- handling time (date_closed − date_created) — descriptive only ----
+   How long complaints took to CLOSE. Never framed as crew/staffing/dispatch
+   performance — the dataset has no such fields. Responds to both the page
+   period filter (data already scoped by compute_history) and the shared
+   neighbourhood filter (highlight / focus). Gated by RESOLUTION_MIN_TOTAL. */
+function drawResolution(){
+  const R=S.history.resolution, nb=S.selectedNbhd, min=R.min_total;
+  const msg=html=>{ kill("res"); $("resScroll").style.display="none";
+    $("resMsg").style.display="block"; $("resMsg").innerHTML=html; };
+  const chart=(bars)=>{ $("resScroll").style.display="block"; $("resMsg").style.display="none";
+    $("resInner").style.height=Math.max(120,bars*24)+"px"; };
+  if(R.median_all==null){ $("resTitle").textContent="How long complaints take to close";
+    msg("<b>No complaints with a recorded close date in this period.</b>"); $("resCap").textContent=""; return; }
+  if(nb){
+    $("resTitle").textContent=`How long complaints take to close — ${nb}`;
+    const e=R.by_nbhd[nb];
+    if(!e || e.n<min){ msg(`<b>Not enough closed complaints in ${nb} to show a reliable resolution time.</b><br>`+
+      `Only ${e?e.n:0} on record for this period (the tool needs at least ${min}). A median from so few `+
+      `would look precise but wouldn't be trustworthy, so it's withheld.`); $("resCap").textContent=""; return; }
+    chart(2); kill("res");
+    S.charts.res=new Chart($("resChart"),{type:"bar",
+      data:{labels:[nb,"Citywide"],datasets:[{data:[e.median,R.median_all],
+        backgroundColor:["#d98a2b","#8fb4cf"],borderRadius:3}]},
+      options:{indexAxis:"y",maintainAspectRatio:false,responsive:true,
+        plugins:{legend:{display:false},
+        tooltip:{callbacks:{label:it=>`${it.raw} days (median)`}}},
+        onClick:(evt,els)=>{ if(els.length && els[0].index===0) selectNbhd(""); }, // click the area's bar to clear
+        scales:{x:{beginAtZero:true,title:{display:true,text:"days to close (median)"}}}}});
+    $("resChart").style.cursor="pointer";
+    const diff=e.median-R.median_all, dir=diff>=0?"longer":"shorter";
+    $("resCap").textContent=`In this period, half of ${nb}'s complaints (n=${e.n}) were closed within `+
+      `${e.median} days — ${Math.abs(diff).toFixed(1)} days ${dir} than the ${R.median_all}-day citywide median. `+
+      `This is only how long complaints stayed open; it is not a measure of crew size, staffing, or dispatch speed (none are in this data).`;
+    return;
+  }
+  // citywide: EVERY area that clears the gate (not just top 15), slowest-first;
+  // the tall bar list scrolls inside the fixed-height card. Selected area (if
+  // any) is highlighted amber.
+  $("resTitle").textContent="How long complaints take to close — by neighbourhood";
+  const gated=Object.entries(R.by_nbhd).filter(([,e])=>e.n>=min);
+  if(!gated.length){ msg(`<b>No neighbourhood has ${min}+ closed complaints in this period.</b><br>`+
+    `The citywide median is ${R.median_all} days, but per-area medians would be too thin to show.`);
+    $("resCap").textContent=""; return; }
+  const byMed=[...gated].sort((a,b)=>b[1].median-a[1].median);
+  chart(byMed.length); kill("res");
+  const labels=byMed.map(x=>x[0]), vals=byMed.map(x=>x[1].median);
+  const colors=byMed.map(x=>x[0]===S.selectedNbhd?"#d98a2b":"#005087");
+  S.charts.res=new Chart($("resChart"),{type:"bar",
+    data:{labels,datasets:[{data:vals,backgroundColor:colors,borderRadius:3}]},
+    options:{indexAxis:"y",maintainAspectRatio:false,responsive:true,
+      plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:it=>`${it.raw} days (median), n=${byMed[it.dataIndex][1].n}`}}},
+      // click a bar → set the shared Neighbourhood filter (toggle to clear),
+      // same mechanism as the busiest-neighbourhoods chart.
+      onClick:(evt,els)=>{ if(els.length){ const n=byMed[els[0].index][0]; selectNbhd(n===S.selectedNbhd?"":n); } },
+      scales:{x:{beginAtZero:true,title:{display:true,text:"days to close (median)"}},
+              y:{ticks:{autoSkip:false,font:{size:10}}}}}});
+  $("resChart").style.cursor="pointer";
+  $("resCap").textContent=`Across this period, the typical complaint took about ${R.median_all} days to close `+
+    `citywide (median; the long right tail pulls the average to ${R.mean_all}, p90 ${R.p90_all}). Scroll to see `+
+    `all ${byMed.length} areas that clear ${min}+ closed complaints, slowest first. Click a bar to focus every other chart on that area. `+
+    `This measures only how long complaints stayed open — not crew size, staffing, or dispatch speed, none of which are in this data.`;
+}
+function drawMonth(){ const h=S.history, nb=S.selectedNbhd, min=h.month_min_total; kill("month");
+  let counts=h.monthly.counts;
+  if(nb){ counts=h.month_by_nbhd[nb]||new Array(12).fill(0);
+    const total=counts.reduce((a,b)=>a+b,0);
+    $("monthTitle").textContent=`Season shape — complaints by month — ${nb}`;
+    if(total<min){ $("monthChart").style.display="none"; $("monthMsg").style.display="block";
+      $("monthMsg").innerHTML=`<b>Not enough complaints in ${nb} to show a reliable monthly shape.</b><br>`+
+        `Only ${total} in this period (needs at least ${min} across 12 months). Its citywide-scale monthly `+
+        `pattern would be noise, so it's withheld.`; $("monthCap").textContent=""; return; }
+  } else { $("monthTitle").textContent="Season shape — complaints by month"; }
+  $("monthChart").style.display="block"; $("monthMsg").style.display="none";
+  // Descriptive, hover-only: no click handler. There is no "month" filter
+  // anywhere else in the app for a click to drive, and hovering already shows
+  // the exact count a click would highlight — so a click would do nothing
+  // useful. (An earlier round added a cosmetic highlight-on-click here; it was
+  // removed because it changed no state and served no function.)
+  S.charts.month=new Chart($("monthChart"),{type:"bar",
+    data:{labels:h.monthly.labels,datasets:[{data:counts,backgroundColor:"#005087",borderRadius:3}]},
+    options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}}}});
+  const order=[...counts.keys()].sort((a,b)=>counts[b]-counts[a]);
+  $("monthCap").textContent=nb
+    ? `${nb}'s complaints concentrate in ${h.monthly.labels[order[0]]} (busiest month here), mirroring the `+
+      `citywide Dec–Mar pattern; summer months are near-empty.`
+    : `Complaints are overwhelmingly a Dec–Mar phenomenon (${h.monthly.labels[order[0]]} busiest); `+
+      `near-empty summers are why the tool only runs Nov–Apr.`; }
+function drawDow(){ const h=S.history, wd=h.weekday_names, nb=S.selectedNbhd, min=h.dow_min_total; kill("dow");
+  let counts=h.dow_counts;
+  if(nb){ counts=h.dow_by_nbhd[nb]||new Array(7).fill(0);
+    const total=counts.reduce((a,b)=>a+b,0);
+    $("dowTitle").textContent=`Complaints by day of week — ${nb}`;
+    if(total<min){ $("dowChart").style.display="none"; $("dowMsg").style.display="block";
+      $("dowMsg").innerHTML=`<b>Not enough complaints in ${nb} to show a reliable day-of-week pattern.</b><br>`+
+        `Only ${total} in this period (needs at least ${min} across 7 days). Too few to trust the shape, so it's withheld.`;
+      $("dowCap").textContent=""; return; }
+  } else { $("dowTitle").textContent="Complaints by day of week"; }
+  $("dowChart").style.display="block"; $("dowMsg").style.display="none";
+  // Descriptive, hover-only: no click handler (see drawMonth) — there is no
+  // "day of week" filter elsewhere for a click to drive, and the tooltip
+  // already shows the count, so the earlier highlight-on-click was removed.
+  S.charts.dow=new Chart($("dowChart"),{type:"bar",
+    data:{labels:wd,datasets:[{data:counts,backgroundColor:"#3a7ca5",borderRadius:3}]},
+    options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}}}});
+  const top=counts.indexOf(Math.max(...counts)), lo=counts.indexOf(Math.min(...counts));
+  $("dowCap").textContent=nb
+    ? `In ${nb}, filing is heaviest on ${wd[top]} and lightest on ${wd[lo]} — its own day-of-week pattern for this period.`
+    : `Filing is heaviest on ${wd[top]} and lightest on ${wd[lo]} — complaints skew to weekdays, when people are commuting and reporting.`; }
+function drawSeason(){ const h=S.history, s=h.season_totals, nb=S.selectedNbhd, min=h.season_min_total; kill("season");
+  let counts=s.counts;
+  if(nb){ counts=h.season_by_nbhd[nb]||s.labels.map(()=>0);
+    const total=counts.reduce((a,b)=>a+b,0);
+    $("seasonTitle").textContent=`Volume by winter — ${nb}`;
+    if(total<min){ $("seasonChart").style.display="none"; $("seasonMsg").style.display="block";
+      $("seasonMsg").innerHTML=`<b>Not enough complaints in ${nb} to break down by winter.</b><br>`+
+        `Only ${total} across the shown winters (needs at least ${min}). A per-winter split of so few would mislead, so it's withheld.`;
+      $("seasonCap").textContent=""; return; }
+  } else { $("seasonTitle").textContent="Volume by winter (year over year)"; }
+  $("seasonChart").style.display="block"; $("seasonMsg").style.display="none";
+  S.charts.season=new Chart($("seasonChart"),{type:"bar",
+    data:{labels:s.labels,datasets:[{data:counts,backgroundColor:"#3a7ca5",borderRadius:3}]},
+    options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}},
+      onClick:(evt,els)=>{ if(els.length) setPeriodFromLabel(s.labels[els[0].index]); }}});  // click a bar → filter the page to that winter
+  $("seasonChart").style.cursor="pointer";
+  // robust arrow string: only the COMPLETE winters shown in-range (drop the
+  // partial 2022-23*, and never assume all four are present under a period filter)
+  const complete=s.labels.map((l,i)=>({l,c:counts[i]})).filter(x=>!x.l.endsWith("*"));
+  const arrow=complete.map(x=>x.c).join(" → ");
+  const who=nb?`${nb}'s`:"Citywide", partial=s.labels.some(l=>l.endsWith("*"))
+    ?" 2022-23 is partial (data starts Jan 2023).":"";
+  $("seasonCap").textContent=`${who} volume across the complete winters shown`+
+    (arrow?` (${arrow})`:"")+`.${partial} The tool never claims this means conditions are worsening — it could be `+
+    `growth or more 311 use. Click a bar to filter the whole page to that winter.`; }
+/* map a winter-volume bar's label to the page-wide Period control, so a chart
+   click and the Period dropdown set the exact same shared state. */
+function setPeriodFromLabel(label){
+  const clean=label.replace("*","");                 // "2022-23*" → "2022-23"
+  if(HIST_PERIODS[clean]){ $("histPeriod").value=clean; $("histCustom").style.display="none";
+    const p=HIST_PERIODS[clean]; loadHistory(p.start,p.end,p.label); return; }
+  if(clean==="2022-23"){                              // partial winter → custom range
+    $("histPeriod").value="custom"; $("histCustom").style.display="inline";
+    $("histFrom").value="2023-01-01"; $("histTo").value="2023-04-30";
+    loadHistory("2023-01-01","2023-04-30","2022–23 winter (partial)"); }
+}
+
+async function drawTrend(){
+  // neighbourhood = shared selection, else the busiest (a specific one is
+  // required); date range = the page-wide period (no own picker any more).
+  const nbhd=S.selectedNbhd || (S.history.top15.names[0]);
+  const start=(S.histRange&&S.histRange.start)||S.meta.data_range.min;
+  const end=(S.histRange&&S.histRange.end)||S.meta.data_range.max;
+  $("trendTitle").textContent=`One neighbourhood, day by day — ${nbhd||"(none)"}`+
+    (S.selectedNbhd?"":" (busiest, until you pick one above)");
+  if(!nbhd) return;
+  let t; try{ t=await api(`/api/trend?nbhd=${encodeURIComponent(nbhd)}&start=${start}&end=${end}`); }
+  catch(e){ $("trendCap").textContent="Could not load that neighbourhood."; return; }
+  const ds=[{label:"Actual complaints recorded (history)",data:t.actual,
+    borderColor:"#005087",backgroundColor:"#005087",borderWidth:2,pointRadius:0,tension:.2,fill:false}];
+  if(t.expected.length){ const idx=d=>t.dates.indexOf(d);
+    ds.push({label:"Model's expected count on scored example days (prediction)",
+      data:t.expected.map(x=>({x:idx(x.date),y:x.value})),
+      borderColor:"#d73027",backgroundColor:"#d73027",showLine:false,pointStyle:"star",pointRadius:9}); }
+  kill("trend");
+  S.charts.trend=new Chart($("trendChart"),{type:"line",data:{labels:t.dates,datasets:ds},
+    options:{plugins:{legend:{position:"bottom",labels:{boxWidth:12,font:{size:11}}}},
+      scales:{x:{ticks:{maxTicksLimit:10,font:{size:10}}},
+              y:{beginAtZero:true,title:{display:true,text:"complaints per day"}}}}});
+  const peak=Math.max(...t.actual,0), pdate=t.dates[t.actual.indexOf(peak)];
+  $("trendCap").textContent=t.total===0
+    ? `${nbhd} recorded no complaints in this period — a genuinely quiet stretch, not missing data.`
+    : `${nbhd} logged ${t.total} complaints in this period, peaking at ${peak} on ${pdate}. `+
+      `Blue is recorded history; any red stars are the model's separate prediction for the example days, shown apart so the two are never confused.`;
+}
+
+/* ---- page-wide period filter (drives every visual on this page) ---- */
+const HIST_PERIODS={
+  "all":{start:null,end:null,label:"All 3 winters"},
+  "2023-24":{start:"2023-11-01",end:"2024-04-30",label:"2023–24 winter"},
+  "2024-25":{start:"2024-11-01",end:"2025-04-30",label:"2024–25 winter"},
+  "2025-26":{start:"2025-11-01",end:"2026-04-30",label:"2025–26 winter"},
+};
+async function loadHistory(start,end,label){
+  const qs=(start||end)?`?start=${start||""}&end=${end||""}&label=${encodeURIComponent(label)}`:"";
+  try{ S.history=await api("/api/history"+qs); }
+  catch(e){ showToast("Could not load that period."); return; }
+  S.histRange={start:start||null, end:end||null};   // day-by-day view follows this
+  renderHistory();
+  $("histPeriodNote").textContent = (label==="All 3 winters")
+    ? `Showing all ${S.history.period_total.toLocaleString()} complaints on record.`
+    : `Showing ${S.history.period_total.toLocaleString()} complaints in ${label} — narrower `+
+      `periods have thinner data, so some charts may show "not enough data".`;
+}
+$("histPeriod").onchange=e=>{
+  const v=e.target.value;
+  $("histCustom").style.display = v==="custom" ? "inline" : "none";
+  if(v==="custom") return;                     // wait for Apply
+  const p=HIST_PERIODS[v]; loadHistory(p.start,p.end,p.label);
+};
+$("histApply").onclick=()=>{
+  const s=$("histFrom").value, en=$("histTo").value;
+  if(!s||!en){ showToast("Pick both a From and a To date."); return; }
+  loadHistory(s,en,`${s} → ${en}`);
+};
+
+function heatColor(a){ if(a<=0) return "#f0f4f8";
+  const stops=[[26,152,80],[102,189,99],[217,239,139],[254,224,139],[252,141,89],[215,48,39]];
+  const x=Math.min(.999,a)*(stops.length-1), i=Math.floor(x), f=x-i;
+  const c=k=>Math.round(stops[i][k]+(stops[i+1][k]-stops[i][k])*f);
+  return `rgb(${c(0)},${c(1)},${c(2)})`; }
+function drawHeat(range){
+  const h=S.history, wd=h.weekday_names, nb=S.selectedNbhd, min=h.heatmap_min_total;
+  // per-neighbourhood grid when one is selected, else citywide
+  const heat = nb ? (h.heat_by_nbhd[nb]||Array.from({length:7},()=>new Array(24).fill(0)))
+                  : h.heatmap;
+  const total=heat.reduce((a,r)=>a+r.reduce((x,y)=>x+y,0),0);
+  // 168-cell grid needs ~7× the 24-cell hourly chart's data (HEATMAP_MIN_TOTAL);
+  // below that for a single neighbourhood, keep the grid visible but flag it hard.
+  const sparse = !!nb && total<min;
+  $("heatTitle").textContent = nb
+    ? `When complaints are filed (day of week × hour) — ${nb}`
+    : "When complaints are typically filed (day of week × hour)";
+  $("heatWarn").style.display = sparse?"flex":"none";
+  if(sparse) $("heatWarn").innerHTML=`<span>⚠</span><div><strong>Thin data — read the grid with caution</strong>`+
+    `${nb} has only ${total} complaints spread across 168 day×hour cells, well under the ~${min} this chart `+
+    `needs for a stable pattern (that's 7× the ${h.hourly_min_total} the simpler hour-of-day chart needs, `+
+    `because this grid has 7× the cells). Empty cells are shown grey; only cells with real complaints are coloured — treat any single hot cell as one or two reports, not a trend.</div>`;
+  let lo=0,hi=23; if(range!=="all"){ const p=range.split(","); lo=+p[0]; hi=+p[1]; }
+  let max=0; for(let d=0;d<7;d++)for(let hr=0;hr<24;hr++) max=Math.max(max,heat[d][hr]);
+  let html='<div class="hh"></div>'; for(let hr=0;hr<24;hr++) html+=`<div class="hh">${hr%3===0?hr:""}</div>`;
+  let pN=0,pD="",pH=0;
+  for(let d=0;d<7;d++){ html+=`<div class="lbl">${wd[d]}</div>`;
+    for(let hr=0;hr<24;hr++){ const v=heat[d][hr], inr=hr>=lo&&hr<=hi;
+      // in sparse mode leave zero cells a plain grey so the emptiness reads honestly
+      const bg=(sparse&&v<=0)?"#eef1f4":heatColor(max?v/max:0);
+      html+=`<div class="hc ${inr?"":"dim"}" data-hr="${hr}" style="background:${bg}" `+
+            `title="${wd[d]} ${hr}:00 — ${v} complaints (click to focus this hour)"></div>`;
+      if(inr&&v>pN){pN=v;pD=wd[d];pH=hr;} } }
+  $("heat").innerHTML=html;
+  const who=nb?`${nb}: `:"";
+  $("heatCap").textContent=range==="all"
+    ? (nb
+        ? `${who}green→red shows this area's filing volume by day and hour; ${total} complaints total. Historical filing time, not a prediction of when ice forms.`
+        : `Green→red shows filing volume: it peaks ${pD} around ${hourLabel(pH)}, in daytime hours, not overnight. This is when complaints are filed — not when ice risk is highest.`)
+    : `${who}within this window the busiest slot is ${pD} at ${hourLabel(pH)} (${pN} complaints). Historical filing time, not a prediction.`;
+  $("heatCap").textContent+=" Click a cell to focus its time of day (the Hour-focus filter updates to match).";
+}
+function drawHourly(name){
+  const h=S.history, min=h.hourly_min_total;
+  $("hourlyTitle").textContent = name
+    ? `What hour of day are complaints filed? — ${name}`
+    : `What hour of day are complaints filed? — citywide`;
+  let series,total;
+  if(!name){ series=h.hourly_city; total=series.reduce((a,b)=>a+b,0); }
+  else{ series=h.hour_by_nbhd[name]||new Array(24).fill(0); total=series.reduce((a,b)=>a+b,0); }
+  const thin=!!name && total<min; $("hourlyMsg").style.display=thin?"block":"none";
+  if(thin){ kill("hourly"); $("hourlyChart").style.display="none";
+    $("hourlyMsg").innerHTML=`<b>Not enough historical complaints in ${name} to show a reliable hourly `+
+      `pattern.</b><br>Only ${total} complaints on record (the tool needs at least ${min}). A chart built `+
+      `on so few would look precise but wouldn't be trustworthy, so it's withheld.`;
+    $("hourlyCap").textContent=""; return; }
+  $("hourlyChart").style.display="block"; kill("hourly");
+  // shared Hour focus: bars inside the focused window are full-strength, the
+  // rest fade — the same window the heatmap dims. Clicking a bar sets the
+  // shared Hour focus (bucket), which re-renders BOTH hour charts (H4 link).
+  const [flo,fhi]=(S.hourFocus==="all")?[0,23]:S.hourFocus.split(",").map(Number);
+  const barCols=series.map((_,h)=>(h>=flo&&h<=fhi)?"#005087":"rgba(0,80,135,.20)");
+  S.charts.hourly=new Chart($("hourlyChart"),{type:"bar",
+    data:{labels:[...Array(24).keys()].map(hourLabel),datasets:[{data:series,backgroundColor:barCols,borderRadius:3}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{title:it=>it[0].label+" (complaints filed)"}}},
+      onClick:(evt,els)=>{ if(els.length){ const b=hourBucket(els[0].index);
+        setHourFocus(S.hourFocus===b?"all":b); } },   // click a bar → shared Hour focus (updates the heatmap too)
+      scales:{y:{beginAtZero:true},x:{ticks:{maxTicksLimit:12,font:{size:10}}}}}});
+  $("hourlyChart").style.cursor="pointer";
+  const peakH=series.indexOf(Math.max(...series)), avg=Math.round(total/24);
+  const foc=(S.hourFocus!=="all")?` Bars outside your ${hourLabel(flo)}–${hourLabel(fhi)} focus are faded; click a bar (or a heatmap cell) to change the focus — both hour charts move together.`:` Click a bar (or a heatmap cell above) to focus a time of day; both hour charts move together.`;
+  $("hourlyCap").textContent=(!name
+    ? `Across all ${total.toLocaleString()} complaints, filing peaks around ${hourLabel(peakH)} (~${avg}/hour `+
+      `on average). This is when complaints are historically filed — not a prediction of when ice forms.`
+    : `${name}: ${total} complaints on record, busiest around ${hourLabel(peakH)}. That area's historical filing pattern, not a forecast.`)+foc;
+}
+
+/* =======================================================  PREDICTION  */
+async function loadScenario(date){
+  let sc; try{ sc=await api("/api/scenario?date="+date); }
+  catch(e){ showToast("Could not compute a prediction for that date."); return; }
+  S.scenario=sc; const declined=sc.status!=="ok";
+  $("predBody").style.display=declined?"none":"block";
+  $("predDeclined").style.display=declined?"block":"none";
+  if(declined){
+    const anom=sc.status==="anomaly";
+    $("predDeclined").innerHTML=`<div class="banner-msg ${anom?'b-warn':'b-stop'}"><span>${anom?'⚠':'⛔'}</span>`+
+      `<div><strong>${anom?'Off-season anomaly — worth investigating':'No ranking for this date'}</strong>`+
+      `${sc.message_plain}</div></div>`;
+    return;
+  }
+  // label with the actual scored date — "Today's" on an example date is a misread waiting to happen
+  {const todayIso=new Date().toLocaleDateString("en-CA",{timeZone:"America/Edmonton"});
+   const lbl=sc.date===todayIso?"Today's insight":`Insight for ${sc.label||sc.date}`;
+   $("predInsight").innerHTML=`💡 <b>${lbl} — where to focus:</b> `+sc.insight;}
+  $("kpis").innerHTML=
+    kpi(sc.kpis.high_risk,"neighbourhoods at High risk today")+
+    kpi(sc.kpis.total_predicted,"complaints expected citywide over the next 48 hours")+
+    kpi(sc.kpis.top_name+" · "+sc.kpis.top_score.toFixed(1),"highest-risk area (and how many complaints it's expected to get)",true)+
+    kpi("Top 3 = "+sc.kpis.concentration_pct+"%","share of today's citywide total in the 3 highest-risk areas — how concentrated the risk is",true)+
+    kpi("Day "+sc.kpis.day_of_winter,"day of the winter season (Nov 1 – Apr 30)")+
+    kpi(sc.kpis.confidence_label,"how complete the weather data is for this date");
+  // top-5 highest-risk box (reuses the "N× the citywide average" language)
+  const avg=sc.citywide_avg||0;
+  $("top5box").innerHTML=`<h2>Top 5 to watch today</h2>`+
+    `<div class="cap">Highest predicted 48-hour complaint load, vs the citywide average.</div>`+
+    sc.rankings.slice(0,5).map((r,i)=>{
+      const x=avg>0?(r.score/avg):0;
+      const rx=avg>0?`${x.toFixed(1)}× avg`:"—";
+      return `<div class="t5row"><span class="t5n">${i+1}. ${r.name}</span>`+
+        `<span class="t5meta"><b>${r.score.toFixed(1)}</b> complaints · ${rx}</span></div>`;
+    }).join("");
+  $("predBanner").innerHTML=`<div class="banner-msg ${sc.reduced_confidence?'b-warn':'b-ok'}">`+
+    `<span>${sc.reduced_confidence?'⚠':'✓'}</span><div>`+
+    `<strong>${sc.reduced_confidence?'Lower confidence':'Weather history complete'}</strong>`+
+    `${sc.weather_plain} ${sc.confidence_plain}</div></div>`;
+  S.byName={}; sc.rankings.forEach(r=>S.byName[r.name]=r);
+  S.distBand=null;                       // fresh date → clear any band highlight
+  drawPredMap(); drawDist(sc); drawTierGroups(); resetPanel();
+  if(S.selectedNbhd && S.byName[S.selectedNbhd]) showPanel(S.selectedNbhd);
+}
+/* which of the 6 map/legend bands a score sits in (same rule as scoreColor) */
+function scoreBandIndex(v){ const b=S.meta.score_breaks; let i=0;
+  while(i<b.length && v>=b[i]) i++; return i; }
+const DIST_LABELS=["< 0.25","0.25–0.5","0.5–1","1–2","2–4","≥ 4"];
+const DIST_PHRASE=["the lowest band (< 0.25)","the 0.25–0.5 band","the 0.5–1 band",
+                   "the 1–2 band","the 2–4 band","the highest band (≥ 4)"];
+/* item 4: distribution of ranked neighbourhoods across the map's OWN risk
+   bands (many low, a few high) — reuses per-neighbourhood scores + the exact
+   legend bands. Now two-way interactive (same size, still 6 bars):
+   - click a bar  → highlight that band's neighbourhoods on the map (S.distBand)
+   - a selection  → mark the selected neighbourhood's band bar (amber outline). */
+function drawDist(sc){
+  const buckets=new Array(6).fill(0);
+  sc.rankings.forEach(r=>{ buckets[scoreBandIndex(r.score)]++; });
+  const selBand=(S.selectedNbhd && S.byName[S.selectedNbhd])
+    ? scoreBandIndex(S.byName[S.selectedNbhd].score) : null;
+  // per-bar outline: selected neighbourhood's band = amber; click-highlighted
+  // band = dark. (If they coincide, the amber selection wins the outline; the
+  // note below still states both.)
+  const bColor=DIST_LABELS.map((_,i)=> i===selBand?"#d98a2b":(i===S.distBand?"#13293d":"rgba(0,0,0,0)"));
+  const bWidth=DIST_LABELS.map((_,i)=> (i===selBand||i===S.distBand)?3:0);
+  kill("dist");
+  S.charts.dist=new Chart($("distChart"),{type:"bar",
+    data:{labels:DIST_LABELS,datasets:[{data:buckets,backgroundColor:RAMP,
+      borderColor:bColor,borderWidth:bWidth,borderRadius:3}]},
+    options:{indexAxis:"y",              // horizontal bars — labels read to the left
+      maintainAspectRatio:false,responsive:true,
+      plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:it=>`${it.raw} neighbourhoods — click to highlight on the map`}}},
+      onClick:(evt,els)=>{ if(els.length){ const i=els[0].index;
+        setDistBand(S.distBand===i?null:i); } },   // click same bar again = clear
+      scales:{x:{beginAtZero:true,title:{display:true,text:"# neighbourhoods"},ticks:{precision:0}},
+              y:{title:{display:true,text:"expected complaints / 48h (map band)"},ticks:{font:{size:11}}}}}});
+  $("distChart").style.cursor="pointer";
+  const n=sc.rankings.length, hi=buckets[4]+buckets[5];
+  $("distCap").textContent=`Each bar counts neighbourhoods whose predicted 48-hour load falls in that `+
+    `band. Most of the ${n} ranked areas sit low; just ${hi} fall in the top two bands yet carry much of the `+
+    `~${sc.kpis.total_predicted} citywide total. Click a bar to highlight those areas on the map.`;
+  updateDistNote(buckets, selBand);
+}
+/* click-a-bar → highlight that band on the map (reuses the map's own colouring;
+   no new computation), and re-render the chart so the clicked bar is outlined. */
+function setDistBand(i){ S.distBand=i;
+  if(S.predLayer) S.predLayer.setStyle(styleP);
+  if(S.scenario && S.scenario.status==="ok") drawDist(S.scenario); }
+/* the plain-language interaction line under the chart (both directions) */
+function updateDistNote(buckets, selBand){
+  const parts=[];
+  if(S.distBand!=null){
+    const c=buckets[S.distBand];
+    parts.push(`<span class="swatch" style="background:${RAMP[S.distBand]}"></span>`+
+      `<b>Highlighting on the map:</b> the ${c} neighbourhood${c===1?"":"s"} in ${DIST_PHRASE[S.distBand]}.`+
+      `<span class="distclear" id="distClear">Clear</span>`);
+  }
+  if(selBand!=null){
+    const c=buckets[selBand];
+    parts.push(`<b>${S.selectedNbhd}</b> is in ${DIST_PHRASE[selBand]} today `+
+      `(${c} neighbourhood${c===1?"":"s"} in that band).`);
+  }
+  $("distNote").innerHTML=parts.join("<br>");
+  const clr=$("distClear");
+  if(clr) clr.onclick=e=>{ e.preventDefault(); setDistBand(null); };
+}
+function kpi(v,l,small,extra){ return `<div class="kpi ${extra||''}"><div class="v ${small?'sm':''}">${v}</div>`+
+  `<div class="l">${l}</div></div>`; }
+function drawPredMap(){
+  if(!S.predMap){ S.predMap=L.map("predMap").setView([53.53,-113.50],10);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+      {attribution:"© OpenStreetMap © CARTO",maxZoom:16}).addTo(S.predMap); }
+  if(S.predLayer) S.predMap.removeLayer(S.predLayer);
+  S.predLayer=L.geoJSON(S.boundaries,{style:f=>styleP(f),
+    onEachFeature:(f,ly)=>{ const e=S.byName[f.properties.name];
+      ly.bindTooltip(f.properties.name+(e?` — score ${e.score.toFixed(2)}`:" — no history"),{sticky:true});
+      // click routes through the shared selector so the sidebar Neighbourhood
+      // dropdown (and Historical) stay in sync with the map.
+      ly.on("click",()=>selectNbhd(f.properties.name)); }}).addTo(S.predMap);
+  setTimeout(()=>S.predMap.invalidateSize(),60);
+  const labels=["< 0.25","0.25–0.5","0.5–1","1–2","2–4","≥ 4"];
+  $("predLegend").innerHTML="<b style='color:var(--ink)'>Expected complaints / 48h:</b>"+
+    RAMP.map((c,i)=>`<span><span class="sw" style="background:${c}"></span>${labels[i]}</span>`).join("")+
+    `<span><span class="sw" style="background:${NODATA};border:1px dashed #999"></span>no history (not "safe")</span>`;
+}
+function styleP(f){ const e=S.byName[f.properties.name];
+  // distribution-bar highlight takes precedence: emphasise the clicked band's
+  // neighbourhoods (dark outline, full opacity) and dim everything else.
+  if(S.distBand!=null && e){
+    const inBand=scoreBandIndex(e.score)===S.distBand;
+    return {fillColor:scoreColor(e.score,S.meta.score_breaks),
+      fillOpacity:inBand?0.9:0.1, weight:inBand?2.5:1,
+      color:inBand?"#13293d":"#fff", dashArray:null};
+  }
+  const inTier=!e?false:S.tier==="all"?true:S.tier==="high"?e.tier==="high":
+    S.tier==="medium"?(e.tier==="high"||e.tier==="medium"):true;
+  return {fillColor:e?scoreColor(e.score,S.meta.score_breaks):NODATA,
+    fillOpacity:e?(S.tier==="all"||inTier?.78:.12):.5,weight:1,color:"#fff",dashArray:e?null:"3"}; }
+/* 1–5 quintile level as 5 dots (filled up to n) + a "Level n of 5" caption */
+function levelDots(n){ if(!n) return "";
+  let s='<span class="lvl">'; for(let i=1;i<=5;i++) s+=`<i class="${i<=n?"on":""}"></i>`;
+  return s+`</span><span class="lvltxt">Level ${n} of 5 today</span>`; }
+/* plain-language verdict badge (muted colours, NOT the data-severity ramp) */
+function verdictTag(v){ if(!v) return "";
+  const cls=v==="Prioritize today"?"v-hi":v==="Worth a look"?"v-mid":"v-lo";
+  return `<span class="verdict ${cls}">${v}</span>`; }
+function showPanel(name){ const e=S.byName[name], c=$("panelCard");
+  if(!e){ c.innerHTML=`<h3>${name}</h3><div class="rk">No complaint history</div>`+
+    `<div class="driver"><div class="dx">This area has never recorded a matched complaint, so it isn't `+
+    `ranked. Grey does not mean "safe" — it may simply have few residents who report.</div></div>`; return; }
+  const bd=scoreBand(e.score), avg=S.scenario.citywide_avg||0;
+  const ratio=avg>0?e.score/avg:0;
+  const cmp=avg>0
+    ? (ratio>=1.15?`about ${ratio.toFixed(1)}× the citywide average today`
+       :ratio<=0.85?`about ${ratio.toFixed(1)}× the citywide average (below average today)`
+       :`around the citywide average today`)
+    : "";
+  c.innerHTML=`<h3>${name}</h3><div class="rk">Ranked #${e.rank} of ${S.scenario.rankings.length}`+
+    ` · ${S.scenario.label.split(" (")[0]}</div>`+
+    `<div style="margin:2px 0 6px">${verdictTag(e.verdict)}</div>`+
+    `<div class="driver"><span class="dv">${e.score.toFixed(2)}</span><div class="dl">Risk score</div>`+
+    `<div class="dx">Estimated snow-on-walk complaints in the next 48 hours. `+
+    `On the map's scale this is the <span class="bandtag" style="background:${bd.color}">${bd.label}</span> band `+
+    `(<b>${bd.tier}</b> risk)${cmp?` — ${cmp}`:""}.</div></div>`+
+    `<div class="driver"><span class="dv">${e.recent.toFixed(2)}</span><div class="dl">How busy this area has been in the past week</div>`+
+    `<div class="dx">Recent complaints tend to keep coming during a snow spell.</div>`+
+    `<div class="dx" style="margin-top:4px">vs the whole city today: ${levelDots(e.recent_level)}</div></div>`+
+    `<div class="driver"><span class="dv">${e.seasonal.toFixed(2)}</span><div class="dl">How it typically behaves around now, given similar weather</div>`+
+    `<div class="dx">Its own history on comparable winter days.</div>`+
+    `<div class="dx" style="margin-top:4px">vs the whole city today: ${levelDots(e.seasonal_level)}</div>`+
+    `<div class="lvlnote">This shows how this ONE factor compares to other areas today — even a `+
+    `busier-than-usual single factor can still add up to an overall Low risk once combined with the others.</div></div>`+
+    `<div class="driver"><span class="dv">${e.tilt.toFixed(2)}×</span><div class="dl">Whether it's more or less densely built-up than average</div>`+
+    `<div class="dx">Denser areas (more frontage to clear) get a small nudge up. `+
+    `(This one is a simple multiplier, so it isn't rated 1–5.)</div></div>`;
+}
+function resetPanel(){ $("panelCard").innerHTML=`<h3>Click a neighbourhood</h3>`+
+  `<div class="rk">The map is the main view. Click any area to see its plain-language breakdown here.</div>`; }
+function drawTierGroups(){
+  const groups=[["high","High risk","#d73027"],["medium","Medium risk","#fc8d59"],["low","Low risk","#66bd63"]];
+  const rows=S.scenario.rankings, avg=S.scenario.citywide_avg||0;
+  const cmp=r=>{ if(avg<=0) return "";
+    const x=r.score/avg;
+    return x>=1.15?`about ${x.toFixed(1)}× the citywide average today`
+      : x<=0.85?`about ${x.toFixed(1)}× the citywide average (below average today)`
+      : "around the citywide average today"; };
+  // each row expands inline to a small VISUAL comparison of its drivers (a
+  // shape scans faster than three repeated numbers): past-week and typical share
+  // a count scale; the built-up-ness nudge is a separate grey ×multiplier bar.
+  // Reuses the ranking data already computed — a presentation change only.
+  const detail=r=>{
+    const maxCS=Math.max(r.recent,r.seasonal,0.01);
+    const hRec=Math.round(r.recent/maxCS*100), hSea=Math.round(r.seasonal/maxCS*100);
+    // tilt 0.9–1.1 mapped to its own 10–90% fill (1.0 ≈ mid) so a bounded
+    // multiplier isn't forced onto the count scale where it would read as ~0.
+    const hTilt=Math.round(Math.min(96,Math.max(6,(r.tilt-0.9)/0.2*80+10)));
+    return `<tr class="rdet" hidden><td colspan="3"><div class="rdetbox">`+
+      `<div style="margin-bottom:10px">${verdictTag(r.verdict)}</div>`+
+      `<div class="minibars">`+
+        `<div class="mbcol"><div class="mbv">${r.recent.toFixed(1)}</div>`+
+          `<div class="mbtrack"><div class="mbfill rec" style="height:${hRec}%"></div></div>`+
+          `<div class="mbk">Past week${r.recent_level?`<br>Lv ${r.recent_level}/5`:""}</div></div>`+
+        `<div class="mbcol"><div class="mbv">${r.seasonal.toFixed(1)}</div>`+
+          `<div class="mbtrack"><div class="mbfill sea" style="height:${hSea}%"></div></div>`+
+          `<div class="mbk">Typical${r.seasonal_level?`<br>Lv ${r.seasonal_level}/5`:""}</div></div>`+
+        `<div class="mbcol"><div class="mbv">×${r.tilt.toFixed(2)}</div>`+
+          `<div class="mbtrack"><div class="mbfill tilt" style="height:${hTilt}%"></div></div>`+
+          `<div class="mbk">Built-up<br>nudge</div></div>`+
+      `</div>`+
+      `<div>Score <b>${r.score.toFixed(2)}</b> = (½ past-week + ½ typical) × built-up-ness`+
+      `${cmp(r)?` — <span class="rdcmp">${cmp(r)}</span>`:""}.</div>`+
+      `<div class="lvlnote">Lv 1–5 compares that ONE factor to other areas today — a single `+
+      `busier-than-usual factor can still add up to overall Low risk once all factors combine.</div>`+
+      `</div></td></tr>`;
+  };
+  // item 5: three side-by-side columns (one per tier), each independently
+  // scrollable; collapsed rows show only name + score. Click a row → the same
+  // mini-bar breakdown (unchanged). Past-week/Typical now live only inside that
+  // expand, not in the collapsed view.
+  $("tierGroups").innerHTML=`<div class="tiercols">`+groups.map(([t,label,col])=>{
+    const rs=rows.filter(r=>r.tier===t);
+    const body=rs.length? `<div class="tscroll"><table class="rt"><tbody>`+
+      rs.map(r=>`<tr class="rrow"><td class="rexp">▸</td><td class="l">${r.name}</td>`+
+        `<td style="font-weight:650">${r.score.toFixed(2)}</td></tr>`+detail(r)).join("")+
+      `</tbody></table></div>`
+      : `<div class="cap" style="padding:12px">No neighbourhoods in this tier today.</div>`;
+    return `<div class="tiercol"><div class="tch" style="background:${col}">`+
+      `<span>${label}</span><span>${rs.length}</span></div>${body}</div>`;
+  }).join("")+`</div>`;
+}
+// delegated: click a ranking row to expand/collapse its inline detail row AND
+// set the shared selection (so the map panel + the distribution-chart band
+// marker follow — the "ranking row is also a selection source" path).
+$("tierGroups").addEventListener("click",e=>{ const row=e.target.closest("tr.rrow"); if(!row) return;
+  const det=row.nextElementSibling; if(!det||!det.classList.contains("rdet")) return;
+  const open=det.hasAttribute("hidden");
+  if(open){ det.removeAttribute("hidden"); row.querySelector(".rexp").textContent="▾"; }
+  else{ det.setAttribute("hidden",""); row.querySelector(".rexp").textContent="▸"; }
+  const name=row.querySelector("td.l")?.textContent;
+  if(name && name!==S.selectedNbhd) selectNbhd(name); });   // mark it in the distribution + panel
+$("tierSel").onchange=e=>{ S.tier=e.target.value; if(S.predLayer) S.predLayer.setStyle(styleP); };
+$("dateInput").onchange=e=>loadScenario(e.target.value);
+
+/* model track record (backtest) */
+async function drawBacktest(){
+  if(!S.backtest){ try{ S.backtest=await api("/api/backtest"); }catch(e){ return; } }
+  const bt=S.backtest; if(!bt||!bt.days) return;
+  $("trackSummary").innerHTML=`Over a held-out <b>${bt.days}-day</b> backtest (Feb–Apr 2026, scoring each day `+
+    `using only data available before it), the model's daily top-10 overlapped the actual top-10 by `+
+    `<b>${bt.scorer_mean}/10</b> on average, vs <b>${bt.naive_mean}/10</b> for a simple "rank by last week's `+
+    `complaints" baseline — a slim edge, honestly a near-tie.`;
+  kill("bt");
+  S.charts.bt=new Chart($("btChart"),{type:"line",
+    data:{labels:bt.dates,datasets:[
+      {label:"Model",data:bt.scorer,borderColor:"#005087",borderWidth:2,pointRadius:0,tension:.2},
+      {label:"Naive baseline",data:bt.naive,borderColor:"#8095a6",borderWidth:1.5,borderDash:[4,3],pointRadius:0,tension:.2}]},
+    options:{plugins:{legend:{position:"bottom",labels:{boxWidth:12,font:{size:11}}}},
+      scales:{x:{ticks:{maxTicksLimit:8,font:{size:10}}},
+              y:{beginAtZero:true,max:10,title:{display:true,text:"top-10 overlap (of 10)"}}}}});
+  $("btCap").textContent=`Each point is one day's overlap between the predicted and actual top-10 lists. `+
+    `Honest reading: the model's edge over the naive baseline is MARGINAL — 66 of the 89 test days tied exactly, `+
+    `and the averages differ by only 0.02. The model was kept anyway because its small edge concentrates on busy days `+
+    `(1.40 vs 1.31 when ≥20 complaints followed) and because, unlike the baseline, every ranking it makes can be `+
+    `traced to its inputs. This look-back is evidence, shown rather than asserted.`;
+}
+$("trackBlk").addEventListener("toggle",function(){ if(this.open) drawBacktest(); });
+
+/* =======================================================  CHAT  */
+// Answerable examples — each returns a real computed answer.
+const CHAT_EXAMPLES=[
+  "Which area has the most risk tomorrow?",
+  "What's the risk score for Kirkness on 2026-02-05?",
+  "How many complaints did Westmount get in the 2024-25 winter?",
+];
+// Refusal-demo examples — these are GUARANTEED refusals, shown separately (not
+// as suggestions) to demonstrate the tool's honesty, never mixed with the
+// answerable chips.
+const CHAT_REFUSE_EXAMPLES=[
+  "Can you predict 6 months out?",
+  "Which sidewalks are shaded by buildings?",
+  "Is there actually ice in Garneau right now?",
+];
+function addBub(text,cls,tag){ const d=document.createElement("div"); d.className="bub "+cls;
+  d.innerHTML=(tag?`<span class="tag">${tag}</span>`:"")+text;
+  $("chatlog").appendChild(d); $("chatlog").scrollTop=$("chatlog").scrollHeight; }
+async function sendChat(q){ q=(q||"").trim(); if(!q) return;
+  addBub(q,"user"); $("chatInput").value="";
+  try{ const r=await api("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({question:q})});
+    const tag={refused:"Can't answer that",offtopic:"Off topic",clarify:"Need more detail",answer:null}[r.type];
+    addBub(r.text,r.type,tag);
+    if(r.stats){ $("totalKpi").textContent=r.stats.total; $("declinedKpi").textContent=r.stats.declined; }
+  }catch(e){ addBub("Something went wrong — try again.","offtopic","Error"); } }
+$("chatSend").onclick=()=>sendChat($("chatInput").value);
+$("chatInput").addEventListener("keydown",e=>{ if(e.key==="Enter") sendChat($("chatInput").value); });
+
+/* =======================================================  BOOT  */
+(async function(){
+  showPageFilters("howto");     // landing page has no filters
+  S.meta=await api("/api/meta"); renderMeta(S.meta.sources);
+  // rule-#6 on-screen: both exclusion components on every page with
+  // neighbourhood-level figures, + the citywide-totals inclusion note
+  {const e=S.meta.exclusions;
+   const txt=`Data note: ${e.excluded_total.toLocaleString()} of ${e.total_rows.toLocaleString()} `+
+     `complaint rows (${e.excluded_total_pct}%) can't be matched to a neighbourhood — `+
+     `${e.excluded_known_mismatch} from renamed/mismatched areas + ${e.excluded_no_neighbourhood} `+
+     `with no neighbourhood recorded — and are left out of every per-neighbourhood figure `+
+     `(not guessed). Citywide totals still include them.`;
+   document.querySelectorAll(".exclnote").forEach(el=>el.textContent=txt);}
+  if(S.meta.chat_stats){ $("totalKpi").textContent=S.meta.chat_stats.total;   // persisted usage, shown on load
+    $("declinedKpi").textContent=S.meta.chat_stats.declined; }
+  const di=$("dateInput"); applyDateBounds();
+  di.value=S.meta.scenarios[0].date;
+  $("quickPicks").innerHTML="<span style='font-size:12px;color:var(--ink-3)'>examples:</span> "+
+    S.meta.scenarios.map(s=>`<button class="qp" data-d="${s.date}" title="${s.label}">★ `+
+      `${s.label.replace(/ \(.*\)/,"")}</button>`).join(" ");
+  document.querySelectorAll("#quickPicks .qp").forEach(b=>b.onclick=()=>{ di.value=b.dataset.d; loadScenario(b.dataset.d); });
+  $("quickPicksNote").innerHTML="★ These starred dates are examples showing different "+
+    "situations — a busy winter day, a quiet day, a day with reduced-confidence "+
+    "(2025 weather gaps), a day the model got wrong, and an out-of-season decline. "+
+    "Pick any other winter date with the <b>Date</b> filter in the sidebar to score it live.";
+  // custom-range bounds for the page-wide history filter
+  $("histFrom").min=$("histTo").min=S.meta.data_range.min;
+  $("histFrom").max=$("histTo").max=S.meta.data_range.max;
+  $("histFrom").value=S.meta.data_range.min; $("histTo").value=S.meta.data_range.max;
+  $("chatExamples").innerHTML=CHAT_EXAMPLES.map(q=>`<button class="qp ex">${q}</button>`).join(" ");
+  document.querySelectorAll("#chatExamples .ex").forEach(b=>b.onclick=()=>sendChat(b.textContent));
+  // refusal-demo chips render the question text without the ⃠ prefix (CSS-only)
+  $("chatRefuseExamples").innerHTML=CHAT_REFUSE_EXAMPLES.map(q=>`<button class="qp refuse ex">${q}</button>`).join(" ");
+  document.querySelectorAll("#chatRefuseExamples .ex").forEach(b=>b.onclick=()=>sendChat(b.textContent));
+  addBub("Hi — ask me about Edmonton sidewalk snow/ice complaints. I answer real numbers from the data "+
+    "and refuse anything it can't honestly support. Try an example below.","answer");
+  S.boundaries=await api("/api/boundaries");
+  S.history=await api("/api/history"); renderHistory();
+  $("histPeriodNote").textContent=`Showing all ${S.history.period_total.toLocaleString()} complaints on record.`;
+  await loadScenario(di.value);
+})();
+</script>
+</body>
+</html>

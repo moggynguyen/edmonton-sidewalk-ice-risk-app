@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+
+# Local-only settings
+.claude/settings.local.json
+
+# --- Data deliberately NOT in the repo (see DEPLOY.md) ---
+# Legacy/unused full hourly pull (606 MB) — the app uses weather_edmonton_intl_a.csv
+Knowledge/Dataset/weather_hourly.csv
+# Rooflines raw source (149 MB, > GitHub's 100 MB limit) — only the force=true
+# refresh path needs it, and that path re-fetches it from the API anyway;
+# its derived output (neighbourhood_density.csv) IS committed.
+Knowledge/Dataset/rooflines.csv
+# Rejected alternative sources (450 MB) — documented in the README kept there
+Knowledge/Dataset/rejected_alternatives/*
+!Knowledge/Dataset/rejected_alternatives/README.md
+# Refresh staging area (transient)
+Knowledge/Dataset/_staging/
+
+# Course materials (copyrighted class PDFs — not project code)
+Knowledge/Class Materials/

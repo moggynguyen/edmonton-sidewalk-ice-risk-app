@@ -1,0 +1,36 @@
+{
+  "snow_on_walk_complaints.csv": {
+    "fetched_at": "2026-07-12T05:48:10+00:00",
+    "status": "pass",
+    "rows_or_periods": 34119
+  },
+  "weather_hourly.csv": {
+    "fetched_at": "2026-07-09T19:49:34+00:00",
+    "status": "pass",
+    "validated_at": "2026-07-10T00:24:16+00:00",
+    "rows_or_periods": 2000948
+  },
+  "weather_edmonton_intl_a.csv": {
+    "fetched_at": "2026-07-12T05:48:10+00:00",
+    "status": "pass",
+    "rows_or_periods": 123435
+  },
+  "rooflines.csv": {
+    "fetched_at": "2026-07-09T20:52:33+00:00",
+    "status": "pass",
+    "validated_at": "2026-07-10T00:24:16+00:00",
+    "rows_or_periods": 384228
+  },
+  "neighbourhood_boundaries.csv": {
+    "fetched_at": "2026-07-09T19:25:24+00:00",
+    "status": "pass",
+    "validated_at": "2026-07-10T00:24:16+00:00",
+    "rows_or_periods": 407
+  },
+  "forecast_edmonton_citypage.xml": {
+    "fetched_at": "2026-07-09T23:55:28+00:00",
+    "status": "pass",
+    "validated_at": "2026-07-10T00:24:16+00:00",
+    "rows_or_periods": 12
+  }
+}

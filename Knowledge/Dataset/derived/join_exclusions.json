@@ -1,0 +1,17 @@
+{
+  "total_rows": 34119,
+  "matched": 33130,
+  "excluded_known_mismatch": 195,
+  "excluded_known_mismatch_pct": 0.57,
+  "excluded_known_breakdown": {
+    "CHAPPELLE AREA": 101,
+    "OLIVER": 93,
+    "LEWIS FARMS INDUSTRIAL": 1
+  },
+  "excluded_no_neighbourhood": 794,
+  "excluded_no_neighbourhood_pct": 2.33,
+  "excluded_total": 989,
+  "excluded_total_pct": 2.9,
+  "unrecognized_escalate": 0,
+  "unrecognized_values": []
+}

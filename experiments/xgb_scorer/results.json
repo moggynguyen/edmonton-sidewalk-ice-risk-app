@@ -1,0 +1,17 @@
+{
+  "xgb_top10": 1.3820224719101124,
+  "poisson_top10": 1.101123595505618,
+  "scorer_top10": 2.44,
+  "naive_top10": 2.42,
+  "xgb_mae": 0.39286553640011984,
+  "xgb_rmse": 1.3030769870735046,
+  "pois_mae": 0.40644123158852885,
+  "pois_rmse": 1.3377817393767244,
+  "xgb_trees": 143,
+  "xgb_vs_scorer_daily": {
+    "better": 23,
+    "tied": 37,
+    "worse": 29
+  },
+  "note": "observed weather substituted for forecast (no archive); train <= 2026-01-30, test 2026-02-01..04-30; sparse wind/visibility/pressure columns excluded"
+}
