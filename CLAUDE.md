@@ -702,7 +702,14 @@ rule numbers on screen**.
   `source-integrity-guard` (last-good preserved on failure), re-run the join
   + climatology pipelines, reload cache. Density/boundaries only re-run on
   `force=true` (static rooflines). Returns `ok` + a report; on any failure
-  keeps serving last-good data.
+  keeps serving last-good data. **Deployment-driven code change (2026-07-15):**
+  `server.py` originally imported `density_proxy` at module top, but that
+  module needs geopandas/shapely — not included in the production
+  `requirements.txt` — so the import was made **lazy, scoped inside
+  `do_refresh()`'s `force=true` branch only** (the sole code path that uses
+  it). The server now boots without the geo stack; the consequence, stated
+  in `DEPLOY.md`, is that `force=true` refresh is not supported on the
+  deployed instance (normal refresh works).
 - `POST /api/chat` — the governed chatbot (below). Every interaction is
   appended to a **persistent log** `derived/chat_log.csv` (columns: `timestamp`
   in Mountain Time, `question`, `outcome` = answer/refused/offtopic/clarify, and
@@ -1106,6 +1113,18 @@ from Wikimedia Commons (File:City of Edmonton Logo.svg), used for a
 non-commercial student prototype; the sidebar disclaimer states on every page
 that this is **not an official City of Edmonton tool**.
 
+### Live deployment (GitHub → Render, added 2026-07-15)
+The project is hosted on GitHub at
+**github.com/moggynguyen/edmonton-sidewalk-ice-risk-app** and deployed live
+via Render at **https://edmonton-sidewalk-ice-risk.onrender.com**, with
+**Auto-Deploy on commit enabled** — pushes to `main` automatically redeploy.
+Free-tier caveat: the instance sleeps after inactivity, so the first load can
+take ~50 s to cold-start. The data approach on Render **ships the derived
+files (and the two live-source snapshots) with the app** rather than fetching
+on boot — the rationale, the runtime-required file list, and the
+`/api/refresh` caveats (ephemeral disk; `force=true` unsupported without the
+geo stack) are documented in `DEPLOY.md`.
+
 ### Regenerate from scratch (procedure)
 1. Ensure the derived caches exist (run the `pipelines/` steps once: join,
    density, climatology; they cache to `Knowledge/Dataset/derived/`).
@@ -1251,6 +1270,12 @@ regeneration procedure in the build spec above is step 6 of this one.)
 | `dashboard/server.py` | Flask backend — endpoints, guards, governed chatbot. |
 | `dashboard/static/index.html` | The single-file four-page SPA. |
 | `dashboard/static/edmonton_logo.svg` | Official City wordmark (attributed; student-prototype disclaimer). |
+| `Procfile` | Web start command (gunicorn) for Heroku-style hosts; Render itself uses `render.yaml`. |
+| `render.yaml` | Render Blueprint — free-plan web service, Python 3.13.4, the gunicorn start command. |
+| `requirements.txt` | Production dependencies (flask, pandas, numpy, requests, gunicorn — deliberately no geo stack). |
+| `.python-version` | Pins Python 3.13 for Render (replaces the deprecated Heroku `runtime.txt` mechanism). |
+| `.gitignore` | Keeps the >100 MB sources (rooflines, legacy weather pull, rejected alternatives), staging, and course PDFs out of the repo. |
+| `DEPLOY.md` | Render deployment guide — data-ships-with-repo approach, refresh caveats, exact deploy steps. |
 | `experiments/xgb_scorer/` | The rejected ML experiment (FEATURES.md documents features + split). |
 | `evaluation/CRITIC_BRIEF.md` | The four-decision critic design (who/what/returns/independence). |
 | `evaluation/TRIAGE_BEFORE.md` | Pass-1 findings triaged (accept/defer/reject with reasons). |
@@ -1282,6 +1307,10 @@ One place to find every submission artifact from a cold open of the folder:
   **The one live dashboard file is `dashboard/static/index.html`, served by
   `dashboard/server.py`** (`static_folder = dashboard/static`, route `/` returns
   `static/index.html`) — nothing else in `dashboard/` is part of the running app.
+- `Procfile`, `render.yaml`, `requirements.txt`, `.python-version`,
+  `.gitignore`, `DEPLOY.md` — the deployment set (GitHub → Render, live at
+  https://edmonton-sidewalk-ice-risk.onrender.com; see the "Live deployment"
+  note in the dashboard build spec).
 - `archive/pre-flask-static-dashboard/` — the original minimal **static** HTML
   prototype (`index.html` + `data/boundaries.js` + `data/snapshots.js`, dated
   2026-07-09), built before the decision to go full-Flask. Moved here 2026-07-13
